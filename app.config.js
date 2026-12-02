@@ -6,12 +6,16 @@ const hasAndroidGoogleServiceFile = fs.existsSync("./google-services.json");
 const hasNaverMapClientId = !!process.env.NAVER_MAP_CLIENT_ID;
 const hasKakaoNativeAppKey = !!process.env.EXPO_PUBLIC_KAKAO_NATIVE_APP_KEY;
 
-// 디자인 토큰(typography-plugin.cjs)이 쓰는 weight만 넣는다 — 400/500/600/700
+// 디자인 토큰(typography-plugin.cjs)이 쓰는 weight — 400/500/600/700.
+// 700은 .typo-title-1-bold(사용처 없음)와 .typo-title-2-bold(2곳)뿐이라
+// 전용 Bold 파일(압축 후 ~1.1MB)을 넣지 않고 SemiBold로 매핑한다.
+// 합성 볼드로 뭉개지지 않고 실제 글꼴로 렌더링된다.
+const SEMI_BOLD = "./assets/fonts/pretendard/Pretendard-SemiBold.ttf";
 const PRETENDARD_WEIGHTS = [
   { path: "./assets/fonts/pretendard/Pretendard-Regular.ttf", weight: 400 },
   { path: "./assets/fonts/pretendard/Pretendard-Medium.ttf", weight: 500 },
-  { path: "./assets/fonts/pretendard/Pretendard-SemiBold.ttf", weight: 600 },
-  { path: "./assets/fonts/pretendard/Pretendard-Bold.ttf", weight: 700 },
+  { path: SEMI_BOLD, weight: 600 },
+  { path: SEMI_BOLD, weight: 700 },
 ];
 
 /** @type {import('expo/config').ExpoConfig} */
