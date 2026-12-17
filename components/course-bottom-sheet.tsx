@@ -1,7 +1,11 @@
 import { useMountainDetail } from "@/features/mountains/hooks/use-mountain-detail";
+import { useHikingRecordDetail } from "@/features/home/hooks/use-hiking-record-detail";
 import { GetUserHikingRecordResponse } from "@/types/api.generated";
 import { Image, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { ChevronRightIcon } from "./icons/chevron-right-icon";
+
+// 이름도 코스도 없는 기록의 최종 표시명
+const FREE_RECORD_FALLBACK_NAME = "자유 기록";
 
 function formatHikedAt(dateStr?: string): string {
   if (!dateStr) return "";
@@ -157,6 +161,24 @@ function CourseItem({
   mountainId?: number;
   onPress?: () => void;
 }) {
+  // 목록 요약 API는 이름(recordName)을 내려주지 않거나 distance/duration이
+  // 비어있는 경우가 있어, 부족한 값은 상세 API로 폴백한다
+  const needsDetailFallback =
+    (!course.recordName && !course.courseName) ||
+    !course.distance ||
+    !course.duration;
+  const { data: recordDetail } = useHikingRecordDetail(
+    needsDetailFallback ? (course.hikingRecordId ?? null) : null,
+  );
+  const distanceMeters = course.distance || recordDetail?.distanceMeters;
+  const durationSeconds = course.duration || recordDetail?.durationSeconds;
+  // 사용자가 새로 지은 이름(recordName)이 코스명보다 우선한다
+  const displayName =
+    course.recordName ||
+    recordDetail?.recordName ||
+    course.courseName ||
+    FREE_RECORD_FALLBACK_NAME;
+
   return (
     <TouchableOpacity
       className="w-full flex-row items-center justify-between"
@@ -176,15 +198,13 @@ function CourseItem({
             className="text-common-0 typo-body-1-normal-semi-bold"
             numberOfLines={1}
           >
-            {course.courseName}
+            {displayName}
           </Text>
           <Text className="text-label-subtler typo-caption-1-medium">
-            {!!course.distance && (
-              <>{(course.distance / 1000).toFixed(1)}km · </>
-            )}
-            {!!course.duration && (
+            {!!distanceMeters && <>{(distanceMeters / 1000).toFixed(1)}km · </>}
+            {!!durationSeconds && (
               <>
-                {formatDuration(course.duration)} ·{" "}
+                {formatDuration(durationSeconds)} ·{" "}
                 {formatHikedAt(course.hikedAt)}
               </>
             )}

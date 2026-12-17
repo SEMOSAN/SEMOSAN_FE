@@ -402,6 +402,7 @@ export const MapHomeView = forwardRef<MapHomeViewRef, MapHomeViewProps>(
                 onCardSelect={(id) => setSelectedMountainId(Number(id))}
                 onDetailOpenChange={handleDetailOpenChange}
                 closeSelectedToken={closeSelectedToken}
+                selectedMountainId={selectedMountainId}
               />
             ) : (
               <NoRecordBottomSheet

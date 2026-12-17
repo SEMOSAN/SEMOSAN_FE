@@ -11,6 +11,7 @@
 		10BE4E2D651B7E442D3322E6 /* libPods-semosan.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 6AEEBEE1FB64461746792160 /* libPods-semosan.a */; };
 		13B07FBF1A68108700A75B9A /* Images.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 13B07FB51A68108700A75B9A /* Images.xcassets */; };
 		3E461D99554A48A4959DE609 /* SplashScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = AA286B85B6C04FC6940260E9 /* SplashScreen.storyboard */; };
+		4A732CF95E76DA32F805FA8A /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = 9C724FB1E1D716DDCC15E71E /* InfoPlist.strings */; };
 		58E4E904FF7A4F8E91FFD44A /* SwiftUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 0915453EF2B7459C92BFD452 /* SwiftUI.framework */; };
 		5924807866955ACF8228BF7A /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = ED0FDB9639E5FC65402DB80F /* PrivacyInfo.xcprivacy */; };
 		62AA5F0527CE7EF046B086D9 /* SemosanWidgetBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 69DB1C917F4FFF3242AA9628 /* SemosanWidgetBundle.swift */; };
@@ -55,6 +56,7 @@
 		69DB1C917F4FFF3242AA9628 /* SemosanWidgetBundle.swift */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = sourcecode.swift; name = SemosanWidgetBundle.swift; path = SemosanWidget/SemosanWidgetBundle.swift; sourceTree = "<group>"; };
 		6AEEBEE1FB64461746792160 /* libPods-semosan.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = "libPods-semosan.a"; sourceTree = BUILT_PRODUCTS_DIR; };
 		87D6279DA4FA6101E8B8853A /* SemosanLiveActivityAttributes.swift */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = sourcecode.swift; name = SemosanLiveActivityAttributes.swift; path = SemosanWidget/SemosanLiveActivityAttributes.swift; sourceTree = "<group>"; };
+		9C724FB1E1D716DDCC15E71E /* InfoPlist.strings */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = 4; includeInIndex = 0; lastKnownFileType = text.plist.strings; name = InfoPlist.strings; path = en.lproj/InfoPlist.strings; sourceTree = "<group>"; };
 		A8A28D9327D64115B3E69FC8 /* SemosanWidget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; fileEncoding = undefined; includeInIndex = 0; lastKnownFileType = undefined; name = SemosanWidget.appex; path = SemosanWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		AA286B85B6C04FC6940260E9 /* SplashScreen.storyboard */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = file.storyboard; name = SplashScreen.storyboard; path = semosan/SplashScreen.storyboard; sourceTree = "<group>"; };
 		AB01D059CE2A77403C4309E5 /* Lexend-SemiBold.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; name = "Lexend-SemiBold.ttf"; path = "SemosanWidget/Lexend-SemiBold.ttf"; sourceTree = "<group>"; };
@@ -118,6 +120,15 @@
 			name = ExpoModulesProviders;
 			sourceTree = "<group>";
 		};
+		4C05F667C69F443D24AEDE69 /* en.lproj */ = {
+			isa = PBXGroup;
+			children = (
+				9C724FB1E1D716DDCC15E71E /* InfoPlist.strings */,
+			);
+			name = en.lproj;
+			path = "";
+			sourceTree = "<group>";
+		};
 		67C638EDC16DEAE4F5E487C4 /* semosan */ = {
 			isa = PBXGroup;
 			children = (
@@ -162,6 +173,7 @@
 			children = (
 				BB2F792C24A3F905000567C9 /* Expo.plist */,
 				E9D036FFABE447CF9365B81D /* ko.lproj */,
+				4C05F667C69F443D24AEDE69 /* en.lproj */,
 			);
 			name = Supporting;
 			path = semosan/Supporting;
@@ -254,6 +266,7 @@
 			hasScannedForEncodings = 0;
 			knownRegions = (
 				en,
+				ko,
 				Base,
 			);
 			mainGroup = 83CBB9F61A601CBA00E9B192;
@@ -276,6 +289,7 @@
 				13B07FBF1A68108700A75B9A /* Images.xcassets in Resources */,
 				3E461D99554A48A4959DE609 /* SplashScreen.storyboard in Resources */,
 				693D45F803EE4908BCAFAFA8 /* InfoPlist.strings in Resources */,
+				4A732CF95E76DA32F805FA8A /* InfoPlist.strings in Resources */,
 				032B5A433A1E446384D535C8 /* GoogleService-Info.plist in Resources */,
 				5924807866955ACF8228BF7A /* PrivacyInfo.xcprivacy in Resources */,
 			);
@@ -520,7 +534,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = 1.3.0;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-ObjC",
@@ -554,7 +568,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = 1.3.0;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-ObjC",

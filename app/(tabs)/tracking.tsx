@@ -1,40 +1,50 @@
 import { LocationIcon } from "@/components/icons/location-icon";
 import { PinMarkerIcon } from "@/components/icons/pin-marker-icon";
+import { colors } from "@/constants/colors";
 import { isLiveActivityEnabled } from "@/constants/platform";
 import { useProfile } from "@/features/mypage/hooks/use-profile";
-import { CollapsedCourseCard } from "@/features/tracking/components/collapsed-course-card";
 import { CountdownOverlay } from "@/features/tracking/components/countdown-overlay";
-import { CourseSelectSheet } from "@/features/tracking/components/course-select-sheet";
-import { DifficultyRatingModal } from "@/features/tracking/components/difficulty-rating-modal";
+import {
+  COURSE_CAROUSEL_AREA_HEIGHT,
+  CourseCarousel,
+} from "@/features/tracking/components/course-carousel";
+import {
+  MountainDropdown,
+  MountainOption,
+} from "@/features/tracking/components/mountain-dropdown";
+import { useMountains } from "@/features/mountains/hooks/use-mountains";
+import { ChevronLeftIcon } from "@/components/icons/chevron-left-icon";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { FreeRecordConfirmModal } from "@/features/tracking/components/free-record-confirm-modal";
+import { NoNearbyMountainModal } from "@/features/tracking/components/no-nearby-mountain-modal";
 import { PhotoWindowBanner } from "@/features/tracking/components/photo-window-banner";
 import { StopConfirmModal } from "@/features/tracking/components/stop-confirm-modal";
 import { SummitSheet } from "@/features/tracking/components/summit-sheet";
-import { TrackingCourseCard } from "@/features/tracking/components/tracking-course-card";
-import { TrackingSheet } from "@/features/tracking/components/tracking-sheet";
+import { TrackingStatusCard } from "@/features/tracking/components/tracking-status-card";
+import { TrackingRail } from "@/features/tracking/components/tracking-rail";
 import {
-  COLLAPSED_PEEK_HEIGHT,
   Course,
   Difficulty,
-  FLOATING_CARD_GAP,
   LOCATION_BUTTON_GAP,
   SHADOW,
   TRACKING_COURSE_CARD_TOP,
   TRACKING_SHEET_HEIGHT,
 } from "@/features/tracking/constants";
 import { useActiveTrackingSession } from "@/features/tracking/hooks/use-active-tracking-session";
+import { useAbandonTrackingSession } from "@/features/tracking/hooks/use-abandon-tracking-session";
 import { useCompleteTrackingSession } from "@/features/tracking/hooks/use-complete-tracking-session";
+import { useMountainDetail } from "@/features/mountains/hooks/use-mountain-detail";
 import { useCourseDetail } from "@/features/tracking/hooks/use-course-detail";
 import { useLiveActivityCourse } from "@/features/tracking/hooks/use-live-activity-course";
 import { useNearbyMountain } from "@/features/tracking/hooks/use-nearby-mountain";
 import { usePauseTrackingSession } from "@/features/tracking/hooks/use-pause-tracking-session";
 import { useResumeTrackingSession } from "@/features/tracking/hooks/use-resume-tracking-session";
-import { useSaveDifficultyFeedback } from "@/features/tracking/hooks/use-save-difficulty-feedback";
 import { useSaveTrackingPhoto } from "@/features/tracking/hooks/use-save-tracking-photo";
 import { useStartTrackingSession } from "@/features/tracking/hooks/use-start-tracking-session";
 import { useTrackingFcm } from "@/features/tracking/hooks/use-tracking-fcm";
 import {
   PhotoWindowPayload,
+  SummitReachedPayload,
   useTrackingSocket,
 } from "@/features/tracking/hooks/use-tracking-socket";
 import { calcCourseProgress } from "@/features/tracking/modules/course-progress";
@@ -47,8 +57,21 @@ import {
   parseCoursePolyline,
   smoothCourseCoords,
 } from "@/features/tracking/utils/parse-course-polyline";
+import {
+  haversineMeters,
+  shouldAppendCoord,
+  totalPathMeters,
+} from "@/features/tracking/utils/track-path";
+import { fetchSessionTrack } from "@/features/tracking/utils/fetch-session-track";
+import {
+  addLocalTrackingPhoto,
+  clearLocalTrackingPhotos,
+  restoreTrackingPhotos,
+  TrackingPhoto,
+} from "@/features/tracking/tracking-photo-storage";
 import { uploadTrackingPhoto } from "@/features/tracking/utils/upload-tracking-photo";
 import { useAppState } from "@/hooks/use-app-state";
+import { toast } from "@/store/toast.store";
 import {
   LiveActivity,
   addLiveActivityControlListener,
@@ -59,13 +82,21 @@ import {
   NaverMapView,
   type NaverMapViewRef,
 } from "@mj-studio/react-native-naver-map";
+import { logAnalyticsEvent } from "@/utils/analytics";
 import { useFocusEffect } from "@react-navigation/native";
+import { ApiError } from "@/lib/api";
 import * as Sentry from "@sentry/react-native";
 import * as ImagePicker from "expo-image-picker";
 import * as Location from "expo-location";
-import { Tabs, useLocalSearchParams } from "expo-router";
+import {
+  Tabs,
+  useLocalSearchParams,
+  useNavigation,
+  useRouter,
+} from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  AppState,
   LayoutChangeEvent,
   Linking,
   StyleSheet,
@@ -80,11 +111,9 @@ const DIFFICULTY_KO: Record<string, Difficulty> = {
   HARD: "고급",
 };
 
-const { colors } = require("../../tokens.cjs") as {
-  colors: Record<string, Record<string, string>>;
-};
 const COLOR_WHITE = colors.common["100"]; // #ffffff
-
+// 사용자가 지나간 경로 — 코스 위를 덮는다 (global/neutral/400)
+const COLOR_TRAVELED = colors.neutral["400"];
 
 // 경사 등급별 polyline 색상 (outline은 디자인 토큰 common-100 사용)
 const SEGMENT_COLORS: Record<string, { color: string }> = {
@@ -97,6 +126,31 @@ const SEGMENT_COLORS: Record<string, { color: string }> = {
 
 // 좌표 개수가 MIN_SEGMENT_COORDS 미만인 짧은 세그먼트를 앞 세그먼트에 흡수해 색 전환 빈도를 줄임
 const MIN_SEGMENT_COORDS = 8;
+const MAX_TRACKING_PHOTOS = 4; // 세션당 최대 인증 사진 촬영 횟수 — 라이브 액티비티 "남은 사진 장수" 계산 기준
+
+// GPS 튐(outlier) 좌표 필터링 기준 — 누적 경로가 삐죽하게 그려지는 문제 방지
+const MAX_LOCATION_ACCURACY_M = 30; // 정확도(m)가 이보다 나쁘면서 크게 튄 좌표는 버림
+const MIN_JUMP_M = 20; // 이보다 작은 이동은 속도 판정에서 제외 (정지 시 노이즈)
+const MAX_SPEED_MPS = 30; // 이보다 빠른 이동(≈108km/h)은 비현실적 → 튐 좌표로 간주
+
+// 소켓 GPS 전송 최소 간격 — 경로 기록(2초)보다 낮은 해상도로 충분해 전송량만 줄임
+const MIN_GPS_PUBLISH_INTERVAL_MS = 3000;
+
+// 경로 배열에 좌표를 남길 최소 이동 거리. 정지 중에도 들어오는 좌표까지 모두 쌓으면
+// 장시간 산행에서 배열이 수천 개로 불어나 매 갱신마다 복사·네이티브 전송 비용이 커진다.
+const MIN_RECORD_DISTANCE_M = 10;
+
+const POLYLINE_WIDTH = { colored: 6, base: 10 };
+
+// GPS 응답 전 임시 중심 좌표 (서울시청)
+const FALLBACK_CAMERA = { latitude: 37.5665, longitude: 126.978, zoom: 12 };
+
+// 이보다 짧은 세션은 기록으로 남기지 않고 abandon 처리
+const MIN_RECORD_DURATION_SEC = 60;
+
+// 자유 기록을 산에 귀속시킬 최대 거리 — nearby API는 거리 무관하게 최근접 산을 돌려줌
+// 산 좌표가 정상 기준이라 등산로 입구(정상까지 3~5km)를 감안해 넉넉히 잡음
+const FREE_RECORD_MAX_DISTANCE_M = 5000;
 
 function mergeShortSegments(
   segments: { startIdx: number; endIdx: number; grade: string }[],
@@ -116,53 +170,113 @@ function mergeShortSegments(
   );
 }
 
+/** URL 파라미터 등 문자열 ID — 유한한 양의 정수만 인정하고 나머지는 null (NaN 전파 방지) */
+function parsePositiveIntId(raw: string | null | undefined): number | null {
+  if (!raw) return null;
+  const n = Number(raw);
+  return Number.isInteger(n) && n > 0 ? n : null;
+}
+
+/** 기록 전 상단 컨트롤(뒤로가기·산 이름 칩) 높이 */
+const HEADER_CONTROL_HEIGHT = 44;
+
 export default function TrackingScreen() {
+  const router = useRouter();
+  // 이 화면의 라우트 파라미터를 지우는 용도 — 타입 추론이 setParams를 비워둬 직접 좁힌다
+  const navigation = useNavigation<{
+    setParams: (params: {
+      courseId?: string;
+      mountainId?: string;
+    }) => void;
+  }>();
+  const insets = useSafeAreaInsets();
   const {
-    collapse: collapseParameter,
     courseId: courseIdParameter,
     mountainId: mountainIdParameter,
   } = useLocalSearchParams<{
-    collapse?: string;
     courseId?: string;
     mountainId?: string;
   }>();
   const [selectedCourseId, setSelectedCourseId] = useState<string | null>(
     courseIdParameter ?? null,
   );
-  const [collapsed, setCollapsed] = useState(collapseParameter === "true");
   const [countdown, setCountdown] = useState<number | null>(null);
   const [isTracking, setIsTracking] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
   const [isFreeMode, setIsFreeMode] = useState(false);
-  const [elapsedSeconds, setElapsedSeconds] = useState(0);
-  const [showTooltip, setShowTooltip] = useState(true);
-  // TODO: 실제 구현 시 GPS 좌표 기반으로 정상 도달 여부 판단
-  const [isAtSummit, setIsAtSummit] = useState(false); // 목 값 (GPS 연동 전까지 false)
+  // 캐러셀에서 "코스 선택 안 함" 카드를 고른 상태
+  const [isFreeSelected, setIsFreeSelected] = useState(false);
+  // 드롭다운에서 고르거나 코스 상세에서 넘어온 산. null이면 현재 위치 기반
+  const [selectedMountainId, setSelectedMountainId] = useState<number | null>(
+    () => parsePositiveIntId(mountainIdParameter),
+  );
+  // 코스 상세에서 파라미터를 달고 들어온 진입인지 — 탭 버튼 진입과 구분한다
+  const enteredWithParamsRef = useRef(false);
+  // 포커스 콜백에서 최신 값을 보기 위한 미러 (sessionIdRef와 같은 방식)
+  const isTrackingRef = useRef(false);
+  isTrackingRef.current = isTracking;
+  const countdownRef = useRef<number | null>(null);
+  countdownRef.current = countdown;
+  // state로 두면 매초 화면 전체가 리렌더된다. 표시는 ElapsedTime이 자기만 다시 그린다
+  const elapsedSecondsRef = useRef(0);
   const [showSummitSheet, setShowSummitSheet] = useState(false);
+  // 복원된 세션의 산 이름 — 서버가 준 값이 현재 위치 기반 추정보다 정확하다
+  const [restoredMountainName, setRestoredMountainName] = useState<
+    string | null
+  >(null);
+  // 자유기록 종료 후 코스 이름 입력 모달
+  // 사용자가 입력한 자유기록 코스 이름 (미입력 시 null)
   const [trackingSheetHeight, setTrackingSheetHeight] = useState(
     TRACKING_SHEET_HEIGHT,
   );
   const [showStopModal, setShowStopModal] = useState(false);
-  const [showDifficultyRating, setShowDifficultyRating] = useState(false);
   const [sessionId, setSessionId] = useState<number | null>(null);
-  const [hikingRecordId, setHikingRecordId] = useState<number | null>(null);
   const [hasSummited, setHasSummited] = useState(false);
   const [photoWindow, setPhotoWindow] = useState<PhotoWindowPayload | null>(
     null,
   );
+  // 이번 세션에서 촬영한 사진 수 (최대 4장) — 라이브 액티비티 "남은 사진 장수" 표시용
+  const [photosTaken, setPhotosTaken] = useState(0);
+  // 촬영→업로드→저장이 끝날 때까지 잠금. ref는 동기 재진입 차단, state는 버튼 비활성용
+  const isSavingPhotoRef = useRef(false);
+  const [isSavingPhoto, setIsSavingPhoto] = useState(false);
+  // 레일에 보여줄 인증 사진. 개수(photosTaken)는 라이브 액티비티 계산용으로 따로 둔다
+  const [trackingPhotos, setTrackingPhotos] = useState<TrackingPhoto[]>([]);
+  // 업로드 완료 콜백에서 최신 촬영 수를 참조하기 위한 미러.
+  // 렌더 중에는 쓰지 않는다 — React가 렌더를 버리거나 재실행할 수 있어
+  // 커밋되지 않은 값이 새어나갈 수 있다. setPhotosTaken을 호출하는 세 지점
+  // (세션 복원 / 촬영 성공 / 트래킹 종료)에서만 함께 갱신한다.
+  const photosTakenRef = useRef(0);
+  // 사진을 이미 남긴 마일스톤. 서버는 마일스톤당 1장만 받고 중복은 409로 거절하는데,
+  // 프론트가 MinIO 업로드를 먼저 끝내는 구조라 거절 시점엔 이미 파일이 올라가 버린다.
+  // 그래서 업로드 전에 여기서 막는다. photosTakenRef와 같은 세 지점에서 갱신한다.
+  const capturedMilestonesRef = useRef<Set<number>>(new Set());
   // 정상 인증 시점의 photoWindow 저장 — 인증 후 photoWindow가 닫혀도 메타 업로드에 사용
   const summitPhotoWindowRef = useRef<PhotoWindowPayload | null>(null);
+  // 위 ref의 렌더용 미러 — 정상 인증 창의 촬영 여부로 레일 카메라를 여닫는다
+  const [summitMilestoneIndex, setSummitMilestoneIndex] = useState<
+    number | null
+  >(null);
   const [showFreeRecordModal, setShowFreeRecordModal] = useState(false);
+  const [showNoNearbyMountainModal, setShowNoNearbyMountainModal] =
+    useState(false);
   // 그라데이션 바 레이아웃 (map 영역 내 좌표)
   const [barLayout, setBarLayout] = useState<{
     top: number;
     height: number;
   } | null>(null);
-  // 사용자 현재 위치 — useNearbyMountain API용 (실제 GPS에서만 업데이트)
+  // 사용자 현재 위치 — 코스 진행률/고도 계산용 (실제 GPS에서만 업데이트)
+
   const [userLocation, setUserLocation] = useState<{
     latitude: number;
     longitude: number;
     altitude: number | null;
+  } | null>(null);
+  // 근처 산 조회(useNearbyMountain) 전용 좌표 — 진입 시 1회만 설정
+  // 트래킹 중 GPS 틱마다 좌표가 바뀌면 쿼리 키가 매번 달라져 API가 반복 호출됨
+  const [nearbyQueryCoord, setNearbyQueryCoord] = useState<{
+    lat: number;
+    lng: number;
   } | null>(null);
   // 현재 위치 마커 전용 — 시뮬/GPS 둘 다 업데이트 (잦은 리렌더 격리)
   const [markerCoord, setMarkerCoord] = useState<{
@@ -174,6 +288,21 @@ export default function TrackingScreen() {
     { latitude: number; longitude: number }[]
   >([]);
   const backgroundedAtRef = useRef<number | null>(null);
+  // 위치 업데이트 중복 방지 — foreground watch + background task 동시 수신 대비
+  const lastLocationTsRef = useRef(0);
+  // 소켓 GPS 전송 throttle — 마지막 전송 시각
+  const lastPublishTsRef = useRef(0);
+  // 직전에 채택된 좌표 — GPS 튐 좌표 필터링용 (누적 경로 왜곡 방지)
+  const lastAcceptedCoordRef = useRef<{
+    latitude: number;
+    longitude: number;
+    timestamp: number;
+  } | null>(null);
+  // 경로 배열에 마지막으로 남긴 좌표 — 최소 이동 거리 판정 기준
+  const lastRecordedCoordRef = useRef<{
+    latitude: number;
+    longitude: number;
+  } | null>(null);
   const mapRef = useRef<NaverMapViewRef>(null);
   const [isFollowingUser, setIsFollowingUser] = useState(false);
   const isMountedRef = useRef(true);
@@ -184,11 +313,44 @@ export default function TrackingScreen() {
     [],
   );
 
+  // 코스 상세에서 넘어온 파라미터는 한 번만 쓰고 지운다. 탭 라우트에 남겨두면
+  // 나중에 탭 버튼으로 들어와도 계속 적용되고, 같은 코스로 다시 들어올 때는
+  // 값이 안 바뀌어 이 effect가 아예 돌지 않는다.
   useEffect(() => {
-    if (courseIdParameter) setSelectedCourseId(courseIdParameter);
-    if (collapseParameter !== undefined)
-      setCollapsed(collapseParameter === "true");
-  }, [courseIdParameter, collapseParameter]);
+    if (!courseIdParameter && !mountainIdParameter) return;
+    enteredWithParamsRef.current = true;
+    // 기록 중이거나 카운트다운 중이면 선택을 덮어쓰지 않는다. 진행 중인 세션의
+    // 코스와 지도 경로가 바뀌거나, 카운트다운이 다른 코스로 시작될 수 있다.
+    // 파라미터는 이 경우에도 아래에서 지워 나중에 다시 적용되지 않게 한다.
+    if (!isTrackingRef.current && countdownRef.current == null) {
+      if (courseIdParameter) {
+        setSelectedCourseId(courseIdParameter);
+        // "코스 선택 안 함"을 고른 상태면 풀어줘야 고른 코스로 시작된다
+        setIsFreeSelected(false);
+      }
+      const parsedMountainId = parsePositiveIntId(mountainIdParameter);
+      if (parsedMountainId != null) setSelectedMountainId(parsedMountainId);
+    }
+    // 전역 router.setParams는 "현재 포커스된" 라우트를 건드리므로, 탭 전환
+    // 타이밍에 엉뚱한 화면에 적용될 수 있다. 이 화면의 navigation을 쓴다.
+    navigation.setParams({ courseId: undefined, mountainId: undefined });
+  }, [courseIdParameter, mountainIdParameter, navigation]);
+
+  // 탭 버튼으로 들어오면 늘 기본 화면에서 시작한다. 코스 상세에서 넘어온
+  // 진입은 위 effect가 표시해 두므로 그때는 고른 코스를 유지하고,
+  // 진행 중인 세션이 있으면 어느 쪽이든 건드리지 않는다.
+  useFocusEffect(
+    useCallback(() => {
+      if (enteredWithParamsRef.current) {
+        enteredWithParamsRef.current = false;
+        return;
+      }
+      if (isTrackingRef.current || countdownRef.current != null) return;
+      setSelectedCourseId(null);
+      setSelectedMountainId(null);
+      setIsFreeSelected(false);
+    }, []),
+  );
 
   // 위치 권한 요청 및 현재 위치 조회 (진입 시 1회)
   useEffect(() => {
@@ -204,6 +366,10 @@ export default function TrackingScreen() {
           longitude: loc.coords.longitude,
           altitude: loc.coords.altitude,
         });
+        setNearbyQueryCoord({
+          lat: loc.coords.latitude,
+          lng: loc.coords.longitude,
+        });
         setMarkerCoord({
           latitude: loc.coords.latitude,
           longitude: loc.coords.longitude,
@@ -215,9 +381,84 @@ export default function TrackingScreen() {
   }, []);
 
   const { data: nearbyData, isLoading: isNearbyLoading } = useNearbyMountain({
-    lat: userLocation?.latitude ?? null,
-    lng: userLocation?.longitude ?? null,
+    lat: nearbyQueryCoord?.lat ?? null,
+    lng: nearbyQueryCoord?.lng ?? null,
   });
+
+  // 명시적으로 고른 산(드롭다운 선택 또는 코스 상세에서 진입). 없으면 null
+  const chosenMountainId = selectedMountainId;
+
+  // 세션이 생성되는 산 — 명시적으로 고른 산 > 현재 위치 기반
+  const sessionMountainId = chosenMountainId ?? nearbyData?.mountain?.mountainId;
+
+  // 고른 산은 근처 산과 다를 수 있어 이름·좌표·코스를 따로 조회한다.
+  const { data: chosenMountainDetail, isLoading: isChosenMountainLoading } =
+    useMountainDetail(chosenMountainId ?? 0);
+  // 우선순위: 복원된 세션(서버 값) > 고른 산 조회 > 현재 위치 기반
+  const sessionMountainName =
+    restoredMountainName ??
+    (chosenMountainId != null
+      ? chosenMountainDetail?.mountain?.name
+      : nearbyData?.mountain?.name);
+
+  // 화면에 쓰는 산과 코스 — 고른 산이 있으면 그 산, 없으면 근처 산
+  const activeMountain =
+    chosenMountainId != null
+      ? chosenMountainDetail?.mountain
+      : nearbyData?.mountain;
+  const activeCourses =
+    chosenMountainId != null
+      ? chosenMountainDetail?.courses
+      : nearbyData?.courses;
+  const isActiveLoading =
+    chosenMountainId != null ? isChosenMountainLoading : isNearbyLoading;
+
+  // 진입 시 첫 코스를 기본 선택 — 지도에 코스가 보이는 상태가 기본값이다.
+  // "코스 선택 안 함"을 직접 고른 경우(isFreeSelected)와 트래킹 중에는 건드리지 않고,
+  // 산을 바꾸면 선택이 초기화되므로 바뀐 산의 첫 코스가 다시 선택된다.
+  useEffect(() => {
+    if (isTracking || isFreeSelected || selectedCourseId != null) return;
+    const firstCourseId = activeCourses?.find(
+      (c) => c.courseId != null,
+    )?.courseId;
+    if (firstCourseId == null) return;
+    setSelectedCourseId(String(firstCourseId));
+  }, [activeCourses, isTracking, isFreeSelected, selectedCourseId]);
+
+  // 드롭다운 후보 — 전체 산 목록에서 현재 위치에 가까운 순으로 3개. 활성 산은 항상 포함
+  const { data: mountainsPage } = useMountains({ size: 100 });
+  const mountainOptions = useMemo<MountainOption[]>(() => {
+    const all = (mountainsPage?.content ?? []).filter(
+      (m): m is typeof m & { mountainId: number; name: string } =>
+        m.mountainId != null && m.name != null,
+    );
+    const origin = userLocation;
+    const nearest = origin
+      ? [...all]
+          .filter((m) => m.latitude != null && m.longitude != null)
+          .sort(
+            (a, b) =>
+              haversineMeters(origin, {
+                latitude: a.latitude!,
+                longitude: a.longitude!,
+              }) -
+              haversineMeters(origin, {
+                latitude: b.latitude!,
+                longitude: b.longitude!,
+              }),
+          )
+      : all;
+    const top = nearest.slice(0, 3);
+    const activeId = activeMountain?.mountainId;
+    if (
+      activeId != null &&
+      activeMountain?.name &&
+      !top.some((m) => m.mountainId === activeId)
+    ) {
+      top.unshift({ mountainId: activeId, name: activeMountain.name });
+    }
+    return top.map(({ mountainId, name }) => ({ mountainId, name }));
+  }, [mountainsPage, userLocation, activeMountain]);
 
   const handlePhotoWindow = useCallback((payload: PhotoWindowPayload) => {
     console.log("[PhotoWindow] 수신:", JSON.stringify(payload));
@@ -228,6 +469,33 @@ export default function TrackingScreen() {
     }
   }, []);
 
+  /**
+   * 정상 도달(TRACKING_SUMMIT_REACHED) — 정상 인증 시트를 띄운다.
+   *
+   * 페이로드를 인증 사진 창으로 확보해 둔다. 백엔드 ±10% 윈도우 특성상
+   * 4/4 촬영 창은 정상까지 거리의 90% 지점에서 열리는데, GPS가 드물어
+   * 그 구간을 건너뛰면 photo 4/4가 발송되지 않는다. 정상 알림에 물려두면
+   * 그 경우에도 정상 인증 사진을 찍을 수 있다.
+   */
+  const handleSummitReached = useCallback((payload: PhotoWindowPayload) => {
+    console.log("[Summit] 정상 도달 수신:", JSON.stringify(payload));
+    summitPhotoWindowRef.current = payload;
+    setSummitMilestoneIndex(payload.milestoneIndex);
+    setShowSummitSheet(true);
+  }, []);
+
+  // 소켓 페이로드는 milestoneDistanceM, FCM은 milestoneDistance로 필드명이 달라 변환한다
+  const handleSocketSummitReached = useCallback(
+    (payload: SummitReachedPayload) =>
+      handleSummitReached({
+        milestoneIndex: payload.milestoneIndex,
+        milestoneDistance: payload.milestoneDistanceM,
+        status: "OPEN",
+        openedAt: payload.reachedAt ?? new Date().toISOString(),
+      }),
+    [handleSummitReached],
+  );
+
   const {
     connect: connectSocket,
     disconnect: disconnectSocket,
@@ -235,20 +503,124 @@ export default function TrackingScreen() {
     publishGps,
   } = useTrackingSocket({
     onPhotoWindow: handlePhotoWindow,
+    onSummitReached: handleSocketSummitReached,
   });
 
+  // sessionId를 ref로 미러링 — 위치 콜백에서 항상 최신 값 참조
+  const sessionIdRef = useRef<number | null>(null);
+  sessionIdRef.current = sessionId;
+
+  // 포어그라운드 watch + 백그라운드 task 공용 위치 업데이트 핸들러
+  // 동일/과거 타임스탬프는 무시해 두 소스 동시 수신 시 좌표·publish 중복 방지
+  const handleLocationUpdate = useCallback(
+    (loc: {
+      latitude: number;
+      longitude: number;
+      altitude: number | null;
+      accuracy?: number | null;
+      timestamp: number;
+    }) => {
+      if (loc.timestamp && loc.timestamp <= lastLocationTsRef.current) return;
+      lastLocationTsRef.current = loc.timestamp || Date.now();
+
+      const { latitude, longitude, altitude, accuracy, timestamp } = loc;
+
+      // GPS 튐 좌표 제거 — 직전 채택 좌표 대비 비현실적 점프/저정확도 좌표는 버림
+      const last = lastAcceptedCoordRef.current;
+      if (last) {
+        const dist = haversineMeters(last, { latitude, longitude });
+        const dtSec = (timestamp - last.timestamp) / 1000;
+        const speed = dtSec > 0 ? dist / dtSec : 0;
+        const inaccurateJump =
+          accuracy != null &&
+          accuracy > MAX_LOCATION_ACCURACY_M &&
+          dist > MAX_LOCATION_ACCURACY_M;
+        const teleport = dist > MIN_JUMP_M && speed > MAX_SPEED_MPS;
+        // 마커·경로·publish 모두 스킵 (다음 좌표는 마지막 정상 좌표 기준으로 재판정)
+        if (inaccurateJump || teleport) return;
+      }
+      lastAcceptedCoordRef.current = { latitude, longitude, timestamp };
+
+      setUserLocation({ latitude, longitude, altitude });
+      setMarkerCoord({ latitude, longitude });
+
+      // 마커는 매 좌표마다 움직이되, 경로는 일정 거리 이상 이동했을 때만 남긴다
+      const coord = { latitude, longitude };
+      if (
+        shouldAppendCoord(
+          lastRecordedCoordRef.current,
+          coord,
+          MIN_RECORD_DISTANCE_M,
+        )
+      ) {
+        lastRecordedCoordRef.current = coord;
+        setRecordedCoords((prev) => [...prev, coord]);
+      }
+
+      const sid = sessionIdRef.current;
+      if (
+        sid != null &&
+        timestamp - lastPublishTsRef.current >= MIN_GPS_PUBLISH_INTERVAL_MS
+      ) {
+        lastPublishTsRef.current = timestamp;
+        publishGps(sid, {
+          lat: latitude,
+          lng: longitude,
+          altitude,
+          recordedAt: new Date(timestamp).toISOString(),
+        });
+      }
+    },
+    [publishGps],
+  );
+
+  // 백그라운드 task 전용 핸들러 — 포어그라운드에서는 watch가 담당하므로 무시
+  // (두 스트림이 동시에 처리되면 좌표·publish가 이중으로 발생)
+  const handleBackgroundLocationUpdate = useCallback(
+    (loc: {
+      latitude: number;
+      longitude: number;
+      altitude: number | null;
+      accuracy?: number | null;
+      timestamp: number;
+    }) => {
+      if (AppState.currentState === "active") return;
+      handleLocationUpdate(loc);
+    },
+    [handleLocationUpdate],
+  );
+
+  // 포어그라운드 여부 — 위치 스트림 배타 제어용 (active ↔ background/inactive)
+  const [isAppActive, setIsAppActive] = useState(
+    AppState.currentState === "active",
+  );
+  useAppState(
+    useCallback((state) => setIsAppActive(state === "active"), []),
+  );
+
   // 포어그라운드 FCM 수신 (백그라운드는 OS가 시스템 알림으로 자동 처리)
-  useTrackingFcm({ enabled: isTracking, onPhotoWindow: handlePhotoWindow });
+  useTrackingFcm({
+    enabled: isTracking,
+    onPhotoWindow: handlePhotoWindow,
+    onSummitReached: handleSummitReached,
+  });
 
   const { mutate: startSession } = useStartTrackingSession();
   const { mutate: pauseSession } = usePauseTrackingSession();
   const { mutate: resumeSession } = useResumeTrackingSession();
   const { mutate: completeSession } = useCompleteTrackingSession();
+  const { mutate: abandonSession } = useAbandonTrackingSession();
   const { mutateAsync: savePhoto } = useSaveTrackingPhoto();
-  const { mutate: saveDifficultyFeedback } = useSaveDifficultyFeedback();
   const { data: activeSession, refetch: refetchActiveSession } =
     useActiveTrackingSession();
   const { data: profile } = useProfile();
+
+  // 트래킹 탭 진입 로깅 — 세션 복원과 무관하게 진입 시 1회
+  useFocusEffect(
+    useCallback(() => {
+      logAnalyticsEvent("tracking_tab_view");
+    }, []),
+  );
 
   // 앱 재진입 시 진행 중인 세션 복원
   useFocusEffect(
@@ -266,6 +638,7 @@ export default function TrackingScreen() {
     const status = activeSession.status;
     if (status === "IN_PROGRESS" || status === "PAUSED") {
       setSessionId(activeSession.sessionId);
+      setRestoredMountainName(activeSession.mountainName ?? null);
       setIsTracking(true);
       setIsPaused(status === "PAUSED");
       // 코스 정보 복원
@@ -277,30 +650,76 @@ export default function TrackingScreen() {
       }
       connectSocket(activeSession.sessionId);
       // GPS 추적 재시작 — 백그라운드 포함
-      const sid = activeSession.sessionId;
-      setLocationTaskCallback(
-        ({ latitude, longitude, altitude, timestamp }) => {
-          setUserLocation({ latitude, longitude, altitude });
-          setMarkerCoord({ latitude, longitude });
-          setRecordedCoords((prev) => [...prev, { latitude, longitude }]);
-          publishGps(sid, {
-            lat: latitude,
-            lng: longitude,
-            altitude,
-            recordedAt: new Date(timestamp).toISOString(),
-          });
-        },
-      );
+      sessionIdRef.current = activeSession.sessionId;
+      lastLocationTsRef.current = 0;
+      lastPublishTsRef.current = 0;
+      lastAcceptedCoordRef.current = null;
+      lastRecordedCoordRef.current = null;
+      setLocationTaskCallback(handleBackgroundLocationUpdate);
       startLocationTask().catch((err) =>
         console.warn("[Location] 백그라운드 위치 재시작 실패:", err),
       );
-      setElapsedSeconds(0);
+      // 강제 종료 후 재진입 시 이미 촬영한 사진 복원 — 레일 썸네일과
+      // 라이브 액티비티 "남은 사진 장수" 둘 다. 서버 목록 기준, 로컬 파일이 있으면 붙인다
+      {
+        const restoringPhotoSessionId = activeSession.sessionId;
+        restoreTrackingPhotos(restoringPhotoSessionId).then((photos) => {
+          if (
+            !isMountedRef.current ||
+            sessionIdRef.current !== restoringPhotoSessionId
+          )
+            return;
+          const restoredPhotos = photos.slice(0, MAX_TRACKING_PHOTOS);
+          photosTakenRef.current = restoredPhotos.length;
+          // 나갔다 들어와도 이미 찍은 마일스톤은 다시 못 찍게 한다
+          capturedMilestonesRef.current = new Set(
+            restoredPhotos.map((p) => p.milestoneIndex),
+          );
+          setPhotosTaken(restoredPhotos.length);
+          setTrackingPhotos(restoredPhotos);
+        });
+      }
+      // 강제 종료 후 재진입 시 저장된 이동 경로(회색 polyline) 복원.
+      // 코스 모드도 지나간 구간을 덮어야 하므로 모드와 무관하게 복원한다
+      {
+        // 요청 시점의 세션 ID를 캡처 — 응답 지연 중 다른 세션으로 바뀌면 폐기
+        const restoringSessionId = activeSession.sessionId;
+        fetchSessionTrack(restoringSessionId).then((saved) => {
+          if (
+            !isMountedRef.current ||
+            sessionIdRef.current !== restoringSessionId ||
+            saved.length === 0
+          )
+            return;
+          // fetch 지연 중 도착한 신규 좌표는 뒤에 유지
+          setRecordedCoords((prev) =>
+            prev.length ? [...saved, ...prev] : saved,
+          );
+        });
+      }
+      // 강제 종료 후 재진입 시 경과 시간을 서버 기준으로 복원 (0으로 초기화 방지)
+      // 등산 시간 = (기준 시각 - 시작 시각) - 누적 일시정지 시간
+      //   IN_PROGRESS: 기준 시각 = 현재, PAUSED: 기준 시각 = 일시정지 시각(시간 정지)
+      elapsedSecondsRef.current = (() => {
+        const startedMs = activeSession.startedAt
+          ? new Date(activeSession.startedAt).getTime()
+          : NaN;
+        if (Number.isNaN(startedMs)) return 0;
+        const pausedTotal = activeSession.pausedSecondsTotal ?? 0;
+        const refMs =
+          status === "PAUSED" && activeSession.pausedAt
+            ? new Date(activeSession.pausedAt).getTime()
+            : Date.now();
+        if (Number.isNaN(refMs)) return 0;
+        return Math.max(
+          0,
+          Math.floor((refMs - startedMs) / 1000) - pausedTotal,
+        );
+      })();
     }
   }, [activeSession]);
 
-  const selectedCourseId_num = selectedCourseId
-    ? Number(selectedCourseId)
-    : null;
+  const selectedCourseId_num = parsePositiveIntId(selectedCourseId);
   const { data: courseDetail } = useCourseDetail(
     isFreeMode ? null : selectedCourseId_num,
   );
@@ -312,130 +731,43 @@ export default function TrackingScreen() {
     [courseDetail?.polyline],
   );
 
-  // 정상/하산까지 시간·거리 — 코스 전체의 절반 (courseProgressState useMemo보다 먼저 선언)
-  const halfDurationMinutes = Math.round((courseDetail?.duration ?? 0) / 2);
-  const halfDistanceM = Math.round((courseDetail?.distance ?? 0) / 2);
+  // 서버 스펙상 세그먼트 필드가 모두 optional이다. 값이 빠진 세그먼트는 그릴 수
+  // 없으므로 미리 걸러내고, 남은 게 없으면 단일 노란 경로로 폴백한다.
+  const validCourseSegments = useMemo(
+    () =>
+      (courseDetail?.segments ?? []).filter(
+        (
+          s,
+        ): s is {
+          startIdx: number;
+          endIdx: number;
+          grade: NonNullable<(typeof s)["grade"]>;
+        } => s.startIdx != null && s.endIdx != null && s.grade != null,
+      ),
+    [courseDetail?.segments],
+  );
 
-  // 코스 진행 상태 — GPS 기반 실시간 (markerRatio + 남은 거리/시간 통합)
-  const courseProgressState = useMemo(() => {
-    // ── 1순위: liveActivityCourse + Haversine 실측 거리 계산 ──────────────
-    if (
-      liveActivityCourse &&
-      userLocation &&
-      liveActivityCourse.totalDistance > 0
-    ) {
-      const result = calcCourseProgress(
-        userLocation,
-        liveActivityCourse.coordinates,
-        liveActivityCourse.totalDistance,
-      );
-      // 분/m 페이스 (전체 코스 기준 일정 속도 가정)
-      const paceMinPerM =
-        liveActivityCourse.estimatedTime / liveActivityCourse.totalDistance;
-      const traveledM =
-        liveActivityCourse.totalDistance - result.remainingMeters;
+  // 코스 전체 거리·시간 — 한 출처에서 확정한다.
+  // liveActivityCourse와 courseDetail은 서로 다른 쿼리라 도착 순서가 다르고
+  // 값의 출처도 달라(polyline 누적 vs 코스 메타), 섞어 쓰면 전체 ≠ 정상 + 하산이 된다.
+  const courseTotalDistanceM = Math.round(
+    liveActivityCourse?.totalDistance ?? courseDetail?.distance ?? 0,
+  );
+  const courseTotalDurationMin = Math.round(
+    liveActivityCourse?.estimatedTime ?? courseDetail?.duration ?? 0,
+  );
 
-      if (hasSummited) {
-        // 하산 중: 코스 끝까지 남은 거리/시간
-        return {
-          markerRatio: 0.0,
-          remainingDistanceM: Math.round(result.remainingMeters),
-          remainingDurationMin: Math.round(
-            result.remainingMeters * paceMinPerM,
-          ),
-        };
-      }
+  // 정상까지 거리.
+  // 서버 값을 우선 쓴다 — 마일스톤 푸시가 오는 지점과 같은 값이라 화면 표시와
+  // 알림 시점이 일치한다. 정상 좌표가 없어 서버가 계산하지 못한 코스는
+  // "같은 출처"의 절반으로 폴백한다. courseDetail 기준으로 폴백하면
+  // liveActivityCourse만 먼저 도착한 순간 정상 값이 0이 되어 하산이 코스 전체가 된다.
+  const summitDistanceM = Math.round(
+    liveActivityCourse?.summitDistance ?? courseTotalDistanceM / 2,
+  );
 
-      // 등산 중: 코스 중간(정상)까지 남은 거리/시간
-      const halfDistance = liveActivityCourse.totalDistance / 2;
-      const remainingToSummitM = Math.max(0, halfDistance - traveledM);
-      const ascProgress = Math.min(traveledM / halfDistance, 1); // 0(출발) ~ 1(정상)
-      return {
-        markerRatio: Math.max(0, 1.0 - ascProgress), // 1.0(바 하단/출발) ~ 0.0(바 상단/정상)
-        remainingDistanceM: Math.round(remainingToSummitM),
-        remainingDurationMin: Math.round(remainingToSummitM * paceMinPerM),
-      };
-    }
-
-    // ── 2순위 폴백: 인덱스 기반 선형 보간 (liveActivityCourse 로딩 전) ──
-    const summitIdx = Math.floor(courseCoords.length / 2);
-    const totalIdx = courseCoords.length - 1;
-
-    if (hasSummited) {
-      if (!markerCoord || courseCoords.length < 2) {
-        return {
-          markerRatio: 0.0,
-          remainingDistanceM: halfDistanceM,
-          remainingDurationMin: halfDurationMinutes,
-        };
-      }
-      let closestIdx = summitIdx;
-      let minDist = Infinity;
-      for (let i = summitIdx; i <= totalIdx; i++) {
-        const dLat = courseCoords[i].latitude - markerCoord.latitude;
-        const dLng = courseCoords[i].longitude - markerCoord.longitude;
-        const dist = dLat * dLat + dLng * dLng;
-        if (dist < minDist) {
-          minDist = dist;
-          closestIdx = i;
-        }
-      }
-      const descentTotal = totalIdx - summitIdx;
-      const ratio =
-        descentTotal > 0
-          ? Math.max(
-              0,
-              Math.min(1, 1 - (closestIdx - summitIdx) / descentTotal),
-            )
-          : 0;
-      return {
-        markerRatio: 0.0,
-        remainingDistanceM: Math.round(halfDistanceM * ratio),
-        remainingDurationMin: Math.round(halfDurationMinutes * ratio),
-      };
-    }
-
-    if (!markerCoord || courseCoords.length < 2) {
-      return {
-        markerRatio: 1.0,
-        remainingDistanceM: halfDistanceM,
-        remainingDurationMin: halfDurationMinutes,
-      };
-    }
-
-    let closestIdx = 0;
-    let minDist = Infinity;
-    for (let i = 0; i <= summitIdx; i++) {
-      const dLat = courseCoords[i].latitude - markerCoord.latitude;
-      const dLng = courseCoords[i].longitude - markerCoord.longitude;
-      const dist = dLat * dLat + dLng * dLng;
-      if (dist < minDist) {
-        minDist = dist;
-        closestIdx = i;
-      }
-    }
-    const progress = summitIdx > 0 ? closestIdx / summitIdx : 0;
-    const remaining = Math.max(0, 1 - progress);
-    return {
-      markerRatio: 1.0 - progress,
-      remainingDistanceM: Math.round(halfDistanceM * remaining),
-      remainingDurationMin: Math.round(halfDurationMinutes * remaining),
-    };
-  }, [
-    markerCoord,
-    courseCoords,
-    hasSummited,
-    halfDistanceM,
-    halfDurationMinutes,
-    liveActivityCourse,
-    userLocation,
-  ]);
-
-  const { markerRatio, remainingDistanceM, remainingDurationMin } =
-    courseProgressState;
-
-  // 줌 레벨에 따른 폴리라인 두께 — 줌아웃 시 얇게, 줌인 시 두껍게
-  const polylineWidth = { colored: 6, base: 10 };
+  // 하산 구간 = 코스 전체 − 정상까지
+  const descentDistanceM = Math.max(0, courseTotalDistanceM - summitDistanceM);
 
   // altitudes 문자열에서 최고 고도(m) 파싱
   const peakAltitudeM = useMemo(() => {
@@ -476,51 +808,45 @@ export default function TrackingScreen() {
       name: courseDetail?.name ?? "",
       difficulty: DIFFICULTY_KO[courseDetail?.difficulty ?? ""] ?? "중급",
       altitudeNm: peakAltitudeM,
-      distanceKm: Math.round((courseDetail?.distance ?? 0) / 100) / 10,
-      summitDistanceM: halfDistanceM,
-      descentDistanceM: halfDistanceM,
-      durationHours: Math.floor((courseDetail?.duration ?? 0) / 60),
-      durationMinutes: (courseDetail?.duration ?? 0) % 60,
+      distanceKm: Math.round(courseTotalDistanceM / 100) / 10,
+      summitDistanceM,
+      descentDistanceM,
+      durationHours: Math.floor(courseTotalDurationMin / 60),
+      durationMinutes: courseTotalDurationMin % 60,
       coordinates: [],
       centerLatitude: 0,
       centerLongitude: 0,
       zoom: 14,
     }),
-    [courseDetail, peakAltitudeM, halfDistanceM],
+    [
+      courseDetail,
+      peakAltitudeM,
+      courseTotalDistanceM,
+      courseTotalDurationMin,
+      summitDistanceM,
+      descentDistanceM,
+    ],
   );
 
-  const timeToTarget = (() => {
-    if (remainingDurationMin <= 0) return "-";
-    const h = Math.floor(remainingDurationMin / 60);
-    const m = remainingDurationMin % 60;
-    return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
-  })();
-  const distanceToTarget =
-    remainingDistanceM >= 1000
-      ? `${(remainingDistanceM / 1000).toFixed(1)}km`
-      : remainingDistanceM > 0
-        ? `${remainingDistanceM}m`
-        : "-";
-
-  // 정적 맵 오버레이 — markerCoord 변경 시 리렌더 방지
-  const staticMapOverlays = useMemo(
+  // 코스 오버레이 — 코스가 바뀔 때만 다시 만든다 (실시간 좌표와 분리)
+  const courseOverlays = useMemo(
     () => (
       <>
         {/* 코스 경로 — segments 경사 등급별 색상 / 없으면 단일 노란 polyline */}
         {courseCoords.length > 1 && (
           <>
-            {courseDetail?.segments?.length ? (
+            {validCourseSegments.length ? (
               <>
                 {/* 흰색 베이스 — 가장자리 border 역할 */}
                 <NaverMapPathOverlay
                   coords={courseCoords}
-                  width={polylineWidth.base}
+                  width={POLYLINE_WIDTH.base}
                   color={COLOR_WHITE}
                   outlineWidth={1}
                   outlineColor={COLOR_WHITE}
                 />
                 {/* 컬러 segments — 베이스 위에 얹어서 가장자리만 흰색으로 보임 */}
-                {mergeShortSegments(courseDetail.segments).map((seg, i) => {
+                {mergeShortSegments(validCourseSegments).map((seg, i) => {
                   const coords = courseCoords.slice(
                     seg.startIdx,
                     seg.endIdx + 1,
@@ -532,7 +858,7 @@ export default function TrackingScreen() {
                     <NaverMapPathOverlay
                       key={i}
                       coords={coords}
-                      width={polylineWidth.colored}
+                      width={POLYLINE_WIDTH.colored}
                       color={color}
                       outlineWidth={1}
                       outlineColor={color}
@@ -544,14 +870,14 @@ export default function TrackingScreen() {
               <>
                 <NaverMapPathOverlay
                   coords={courseCoords}
-                  width={polylineWidth.base}
+                  width={POLYLINE_WIDTH.base}
                   color={COLOR_WHITE}
                   outlineWidth={1}
                   outlineColor={COLOR_WHITE}
                 />
                 <NaverMapPathOverlay
                   coords={courseCoords}
-                  width={polylineWidth.colored}
+                  width={POLYLINE_WIDTH.colored}
                   color="#FFD40D"
                   outlineWidth={1}
                   outlineColor="#FFD40D"
@@ -592,19 +918,28 @@ export default function TrackingScreen() {
             </NaverMapMarkerOverlay>
           </>
         )}
+      </>
+    ),
+    [courseCoords, validCourseSegments],
+  );
 
-        {/* 자유기록 실시간 경로 — 회색 polyline + 출발/도착 마커 */}
+  // 사용자가 지나간 경로 — 회색 polyline. 코스 모드에선 코스 색 구간 위를 덮고,
+  // 자유기록에선 출발/도착 마커까지 함께 그린다
+  const recordedPathOverlays = useMemo(
+    () => (
+      <>
+        {recordedCoords.length > 1 && (
+          <NaverMapPathOverlay
+            coords={recordedCoords}
+            width={POLYLINE_WIDTH.colored}
+            color={COLOR_TRAVELED}
+            outlineWidth={1}
+            outlineColor={COLOR_WHITE}
+            zIndex={1}
+          />
+        )}
         {isFreeMode && recordedCoords.length > 0 && (
           <>
-            {recordedCoords.length > 1 && (
-              <NaverMapPathOverlay
-                coords={recordedCoords}
-                width={6}
-                color="#9CA3AF"
-                outlineWidth={1}
-                outlineColor="#6B7280"
-              />
-            )}
             <NaverMapMarkerOverlay
               latitude={recordedCoords[0].latitude}
               longitude={recordedCoords[0].longitude}
@@ -630,20 +965,15 @@ export default function TrackingScreen() {
         )}
       </>
     ),
-    [
-      courseCoords,
-      courseDetail?.segments,
-      isFreeMode,
-      recordedCoords,
-      isTracking,
-      nearbyData,
-    ],
+    [isFreeMode, recordedCoords, isTracking],
   );
 
   // [DEV] 코스 좌표를 빠르게 publish — 백엔드 마일스톤 트리거 테스트용
 
-  // polyline 로드되거나 트래킹 시작 시 전체 경로가 보이도록 카메라 맞춤
+  // 트래킹 시작 전, polyline 로드 시 전체 경로가 보이도록 카메라 맞춤 (코스 미리보기)
+  // 트래킹 중에는 현위치 follow가 카메라를 담당하므로 전체 맞춤을 하지 않음
   useEffect(() => {
+    if (isTracking) return;
     if (courseCoords.length < 2) return;
 
     const timer = setTimeout(() => {
@@ -669,16 +999,76 @@ export default function TrackingScreen() {
     return () => clearTimeout(timer);
   }, [courseDetail?.polyline, isTracking]);
 
-  // 트래킹 시작/종료 시 follow 모드 토글
-  // 코스 따라가기: 시작 시 전체 코스가 보이도록 follow 비활성 (위치 버튼으로 재활성 가능)
-  // 자유기록: 시작 시 현위치 follow 활성
+  // 진입 시 카메라를 근처 산으로 1회 이동 — 근처 산이 없으면 현위치
+  const didInitialCameraMoveRef = useRef(false);
+  // 사용자가 먼저 지도를 움직였으면 뒤늦게 도착한 좌표로 덮어쓰지 않음
+  const didUserMoveMapRef = useRef(false);
   useEffect(() => {
+    if (didInitialCameraMoveRef.current || didUserMoveMapRef.current) return;
+    // 트래킹이 시작되면 초기 이동은 포기 — 종료 후 카메라가 뒤늦게 튀는 것 방지
     if (isTracking) {
-      setIsFollowingUser(isFreeMode);
-    } else {
-      setIsFollowingUser(false);
+      didInitialCameraMoveRef.current = true;
+      return;
     }
-  }, [isTracking, isFreeMode]);
+    // 코스가 선택돼 있으면 위 전체맞춤 effect가 담당 (polyline 로딩 중 이중 이동 방지)
+    if (selectedCourseId != null || courseCoords.length >= 2) return;
+
+    const target =
+      activeMountain?.latitude != null && activeMountain?.longitude != null
+        ? {
+            latitude: activeMountain.latitude,
+            longitude: activeMountain.longitude,
+            zoom: 12,
+          }
+        : !isNearbyLoading && userLocation
+          ? {
+              latitude: userLocation.latitude,
+              longitude: userLocation.longitude,
+              zoom: 15,
+            }
+          : null;
+    if (!target) return;
+
+    didInitialCameraMoveRef.current = true;
+    mapRef.current?.animateCameraTo({ ...target, duration: 500 });
+  }, [
+    selectedCourseId,
+    activeMountain,
+    isNearbyLoading,
+    userLocation,
+    isTracking,
+    courseCoords.length,
+  ]);
+
+  // 드롭다운에서 산을 고르면 그 산으로 카메라 이동. 초기 이동 effect는 1회만 돌고
+  // 잠기므로 따로 둔다. 상세 조회가 끝나 좌표가 생긴 뒤에 움직이고, 같은 산으로는
+  // 다시 움직이지 않는다. 사용자가 고른 것이니 이전 지도 조작 여부는 무시한다.
+  const cameraMovedToMountainIdRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (isTracking || selectedMountainId == null) return;
+    if (cameraMovedToMountainIdRef.current === selectedMountainId) return;
+    if (
+      activeMountain?.mountainId !== selectedMountainId ||
+      activeMountain.latitude == null ||
+      activeMountain.longitude == null
+    )
+      return;
+
+    cameraMovedToMountainIdRef.current = selectedMountainId;
+    mapRef.current?.animateCameraTo({
+      latitude: activeMountain.latitude,
+      longitude: activeMountain.longitude,
+      zoom: 12,
+      duration: 500,
+    });
+  }, [selectedMountainId, activeMountain, isTracking]);
+
+  // 트래킹 시작/종료 시 follow 모드 토글
+  // 트래킹 중(코스·자유기록 공통): 현위치가 지도 중앙에 오도록 follow 활성
+  // (사용자가 직접 지도를 조작하면 onCameraChanged에서 follow 해제)
+  useEffect(() => {
+    setIsFollowingUser(isTracking);
+  }, [isTracking]);
 
   // 트래킹 중 실시간 위치 마커 카메라 추적 (사용자가 직접 조작하면 follow 해제)
   useEffect(() => {
@@ -691,79 +1081,149 @@ export default function TrackingScreen() {
     });
   }, [markerCoord, isFollowingUser]);
 
+  // 포어그라운드 실시간 위치 추적 — 앱이 열려 있는 동안 마커/경로 갱신을 담당.
+  // 백그라운드 task는 "항상" 위치 권한이 있어야 시작되므로, 권한을 "앱 사용 중"만
+  // 허용한 경우 마커가 갱신되지 않던 문제를 해결한다.
+  // 백그라운드 진입 시에는 watch를 해제해 task와의 이중 GPS 스트림을 방지한다.
+  useEffect(() => {
+    if (!isTracking || !isAppActive) return;
+    let sub: Location.LocationSubscription | null = null;
+    let cancelled = false;
+    (async () => {
+      try {
+        const { status } = await Location.getForegroundPermissionsAsync();
+        if (status !== "granted") return;
+        sub = await Location.watchPositionAsync(
+          {
+            accuracy: Location.Accuracy.BestForNavigation,
+            timeInterval: 2000,
+            distanceInterval: 5,
+          },
+          (loc) =>
+            handleLocationUpdate({
+              latitude: loc.coords.latitude,
+              longitude: loc.coords.longitude,
+              altitude: loc.coords.altitude,
+              accuracy: loc.coords.accuracy,
+              timestamp: loc.timestamp,
+            }),
+        );
+        // await 도중 언마운트/트래킹 종료된 경우 즉시 해제
+        if (cancelled) {
+          sub.remove();
+          sub = null;
+        }
+      } catch (err) {
+        console.warn("[Location] 포어그라운드 위치 추적 실패:", err);
+      }
+    })();
+    return () => {
+      cancelled = true;
+      sub?.remove();
+    };
+  }, [isTracking, isAppActive, handleLocationUpdate]);
 
   const startCountdown = (freeMode = false) => {
     setIsFreeMode(freeMode === true); // 이벤트 객체 등 non-boolean 방지
+    setRestoredMountainName(null);
     setCountdown(3);
   };
 
-  const handleFreeRecord = () => startCountdown(true);
+  // 현위치 ~ 근처 산 거리(m), 좌표 없으면 null
+  const activeMountainDistanceM = useMemo(() => {
+    if (!userLocation) return null;
+    const latitude = activeMountain?.latitude;
+    const longitude = activeMountain?.longitude;
+    if (latitude == null || longitude == null) return null;
+    return haversineMeters(userLocation, { latitude, longitude });
+  }, [userLocation, activeMountain]);
+
+  const handleFreeRecord = () => {
+    logAnalyticsEvent("free_record_start_click", {
+      mountain_name: sessionMountainName,
+    });
+
+    // 산을 직접 고른 경우(드롭다운·코스 상세 진입)엔 거리 판정 제외
+    if (chosenMountainId != null) {
+      startCountdown(true);
+      return;
+    }
+    if (
+      activeMountain?.mountainId == null ||
+      activeMountainDistanceM == null ||
+      activeMountainDistanceM > FREE_RECORD_MAX_DISTANCE_M
+    ) {
+      setShowNoNearbyMountainModal(true);
+      return;
+    }
+    startCountdown(true);
+  };
 
   useEffect(() => {
     if (countdown === null) return;
     if (countdown === 0) {
-      setIsTracking(true);
       setCountdown(null);
 
       // 트래킹 세션 시작 API 호출
-      // mountainId 우선순위: URL 파라미터(코스 상세에서 진입) > nearbyData(현재 위치 기반)
-      const mountainId = mountainIdParameter
-        ? Number(mountainIdParameter)
-        : nearbyData?.mountain?.mountainId;
-      if (mountainId != null) {
-        startSession(
-          {
-            mountainId,
-            courseId: isFreeMode
-              ? undefined
-              : (selectedCourseId_num ?? undefined),
-            isFreeRecording: isFreeMode,
-          },
-          {
-            onSuccess: (data) => {
-              if (!isMountedRef.current) return;
-              if (data.sessionId != null) {
-                const sid = data.sessionId;
-                setSessionId(sid);
-                // 세션 ID 확정 후 웹소켓 연결 및 photo-window 구독
-                connectSocket(sid);
-                // GPS 추적 시작 — 백그라운드 포함
-                setRecordedCoords([]);
-                setLocationTaskCallback(
-                  ({ latitude, longitude, altitude, timestamp }) => {
-                    setUserLocation({ latitude, longitude, altitude });
-                    setMarkerCoord({ latitude, longitude });
-                    setRecordedCoords((prev) => [
-                      ...prev,
-                      { latitude, longitude },
-                    ]);
-                    publishGps(sid, {
-                      lat: latitude,
-                      lng: longitude,
-                      altitude,
-                      recordedAt: new Date(timestamp).toISOString(),
-                    });
-                  },
-                );
-                startLocationTask().catch((err) => {
-                  console.warn("[Location] 백그라운드 위치 시작 실패:", err);
-                });
-              }
-            },
-            onError: (err: any) => {
-              if (!isMountedRef.current) return;
-              console.warn(
-                "[Tracking] 세션 시작 실패:",
-                err?.response?.data ?? err?.message ?? err,
-              );
-              Sentry.captureException(new Error("TrackingSessionStartFailed"));
-              // API 실패 시 트래킹 상태 롤백
-              setIsTracking(false);
-              setIsFreeMode(false);
-            },
-          },
-        );
+      const mountainId = sessionMountainId;
+
+      // 산이 없으면 세션 생성 불가 — isTracking만 켜면 GPS·소켓 없이 화면만 트래킹 중이 됨
+      if (mountainId == null) {
+        setIsFreeMode(false);
+        setShowNoNearbyMountainModal(true);
+        return;
       }
+
+      setIsTracking(true);
+      startSession(
+        {
+          mountainId,
+          courseId: isFreeMode
+            ? undefined
+            : (selectedCourseId_num ?? undefined),
+          isFreeRecording: isFreeMode,
+        },
+        {
+          onSuccess: (data) => {
+            if (!isMountedRef.current) return;
+            if (data.sessionId != null) {
+              const sid = data.sessionId;
+              // sessionId가 없으면 소켓·위치 추적이 시작되지 않아 실질적으로
+              // 기록이 시작된 것이 아니므로, 확정된 뒤에 기록한다
+              logAnalyticsEvent("tracking_started", {
+                tracking_type: isFreeMode ? "free" : "course",
+                mountain_name: sessionMountainName,
+                course_name: isFreeMode ? "" : selectedCourse.name,
+              });
+              setSessionId(sid);
+              sessionIdRef.current = sid;
+              // 세션 ID 확정 후 웹소켓 연결 및 photo-window 구독
+              connectSocket(sid);
+              // GPS 추적 시작 — 백그라운드 포함
+              setRecordedCoords([]);
+              lastLocationTsRef.current = 0;
+              lastPublishTsRef.current = 0;
+              lastAcceptedCoordRef.current = null;
+              lastRecordedCoordRef.current = null;
+              setLocationTaskCallback(handleBackgroundLocationUpdate);
+              startLocationTask().catch((err) => {
+                console.warn("[Location] 백그라운드 위치 시작 실패:", err);
+              });
+            }
+          },
+          onError: (err: any) => {
+            if (!isMountedRef.current) return;
+            console.warn(
+              "[Tracking] 세션 시작 실패:",
+              err?.response?.data ?? err?.message ?? err,
+            );
+            Sentry.captureException(new Error("TrackingSessionStartFailed"));
+            // API 실패 시 트래킹 상태 롤백
+            setIsTracking(false);
+            setIsFreeMode(false);
+          },
+        },
+      );
       return;
     }
     const timer = setTimeout(
@@ -794,6 +1254,7 @@ export default function TrackingScreen() {
           remainingMinutes: totalMinutes,
           remainingMeters: Math.round(totalMeters),
           progress: 0,
+          remainingPhotos: MAX_TRACKING_PHOTOS - photosTaken,
         }).catch((e: unknown) => {
           console.warn("[LiveActivity] start(course) 실패:", e);
         });
@@ -811,7 +1272,9 @@ export default function TrackingScreen() {
   // 트래킹 중 경과 시간 카운트업 (일시정지 시 멈춤)
   useEffect(() => {
     if (!isTracking || isPaused) return;
-    const interval = setInterval(() => setElapsedSeconds((s) => s + 1), 1000);
+    const interval = setInterval(() => {
+      elapsedSecondsRef.current += 1;
+    }, 1000);
     return () => clearInterval(interval);
   }, [isTracking, isPaused]);
 
@@ -826,7 +1289,7 @@ export default function TrackingScreen() {
           const diffSeconds = Math.floor(
             (Date.now() - backgroundedAtRef.current) / 1000,
           );
-          setElapsedSeconds((s) => s + diffSeconds);
+          elapsedSecondsRef.current += diffSeconds;
           backgroundedAtRef.current = null;
         }
       },
@@ -834,11 +1297,12 @@ export default function TrackingScreen() {
     ),
   );
 
-  // 매 초 Live Activity 업데이트
+  // Live Activity 업데이트 — 타이머는 timerStartEpoch로 위젯이 직접 굴리므로 매 초 보낼 필요가 없다
   useEffect(() => {
     if (!isTracking) return;
 
     if (isLiveActivityEnabled) {
+      const elapsedSeconds = elapsedSecondsRef.current;
       // 실행 중일 때 가상 시작 시각 계산 (위젯 네이티브 타이머용)
       const timerStartEpoch = !isPaused
         ? Date.now() - elapsedSeconds * 1000
@@ -889,16 +1353,18 @@ export default function TrackingScreen() {
           remainingMinutes,
           remainingMeters,
           progress,
+          remainingPhotos: Math.max(0, MAX_TRACKING_PHOTOS - photosTaken),
         }).catch(() => {});
       }
     }
   }, [
-    elapsedSeconds,
+    isTracking,
     isPaused,
     isFreeMode,
     selectedCourse,
     liveActivityCourse,
     userLocation,
+    photosTaken,
   ]);
 
   const pauseTracking = () => {
@@ -954,7 +1420,7 @@ export default function TrackingScreen() {
               (Date.now() - backgroundedAtRef.current) / 1000,
             );
             backgroundedAtRef.current = null;
-            setElapsedSeconds((s) => s + diff);
+            elapsedSecondsRef.current += diff;
           }
           pauseTrackingRef.current();
         } else if (action === "resume") {
@@ -970,30 +1436,78 @@ export default function TrackingScreen() {
 
   const requestStop = () => setShowStopModal(true);
 
+  // 이미 사진을 남긴 마일스톤의 촬영 UI는 닫는다 — 배너를 내리고 카메라를 잠근다.
+  // 촬영 성공/세션 복원 모두 trackingPhotos에 반영되므로 여기서 함께 파생된다.
+  const capturedMilestones = useMemo(
+    () => new Set(trackingPhotos.map((p) => p.milestoneIndex)),
+    [trackingPhotos],
+  );
+  const isPhotoWindowOpen =
+    photoWindow?.status === "OPEN" &&
+    !capturedMilestones.has(photoWindow.milestoneIndex);
+  // 정상 창은 인덱스를 아직 모를 수 있는데, 그때는 기존대로 열어둔다
+  const isSummitPhotoOpen =
+    hasSummited &&
+    (summitMilestoneIndex == null ||
+      !capturedMilestones.has(summitMilestoneIndex));
+
   const handleCameraPress = async () => {
-    const { status } = await ImagePicker.requestCameraPermissionsAsync();
-    if (status !== "granted") {
-      console.warn("[Camera] 카메라 권한 거부됨");
-      return;
-    }
+    // 업로드·저장 완료 전 재진입 차단 — 상한 검사만으로는 연속 입력이 모두 통과해
+    // 같은 세션에 5장째가 저장될 수 있다
+    if (isSavingPhotoRef.current) return;
+    isSavingPhotoRef.current = true;
+    setIsSavingPhoto(true);
+    try {
+      // 카메라를 열기 전에 인증 창을 먼저 확정 — 촬영 도중 창이 닫혀 사진이
+      // 조용히 버려지는 것을 막고, 이미 닫혔다면 촬영 전에 바로 안내한다.
+      const isWindowOpen = photoWindow?.status === "OPEN";
+      const activeWindow = isWindowOpen
+        ? photoWindow
+        : hasSummited
+          ? summitPhotoWindowRef.current
+          : null;
 
-    const result = await ImagePicker.launchCameraAsync({
-      mediaTypes: ["images"],
-      quality: 0.8,
-      allowsEditing: false,
-    });
+      if (activeWindow == null || sessionId == null) {
+        toast.show("인증 사진을 찍을 수 있는 시간이 지났어요.", {
+          type: "error",
+        });
+        return;
+      }
 
-    if (result.canceled || !result.assets?.[0]?.uri) return;
+      // 마일스톤당 1장. 서버는 중복을 409로 거절하지만 그때는 이미 MinIO에
+      // 파일이 올라간 뒤라 고아 오브젝트가 남는다. 업로드 전에 여기서 끊는다.
+      if (capturedMilestonesRef.current.has(activeWindow.milestoneIndex)) {
+        toast.show("이 지점의 인증 사진은 이미 남겼어요.", { type: "error" });
+        return;
+      }
 
-    const isWindowOpen = photoWindow?.status === "OPEN";
-    // 정상 인증 후에는 summitPhotoWindowRef에 저장된 photoWindow 사용
-    const activeWindow = isWindowOpen
-      ? photoWindow
-      : hasSummited
-        ? summitPhotoWindowRef.current
-        : null;
+      // 상한 검사를 촬영 전에 한다. 카운터는 저장 성공 후에 오르므로, 검사가
+      // 없으면 연속 촬영으로 4장을 넘겨 업로드할 수 있다.
+      if (photosTakenRef.current >= MAX_TRACKING_PHOTOS) {
+        toast.show(
+          `인증 사진은 ${MAX_TRACKING_PHOTOS}장까지만 찍을 수 있어요.`,
+          { type: "error" },
+        );
+        return;
+      }
 
-    if (activeWindow != null && sessionId != null) {
+      const { status } = await ImagePicker.requestCameraPermissionsAsync();
+      if (status !== "granted") {
+        console.warn("[Camera] 카메라 권한 거부됨");
+        return;
+      }
+
+      const result = await ImagePicker.launchCameraAsync({
+        mediaTypes: ["images"],
+        quality: 0.8,
+        allowsEditing: false,
+      });
+
+      if (result.canceled || !result.assets?.[0]?.uri) return;
+
+      // 업로드/저장이 진행되는 동안 세션이 종료·교체될 수 있어 촬영 시점의 세션을 고정
+      const capturedSessionId = sessionId;
+
       try {
         const capturedAt = new Date().toISOString();
         const imageUrl = await uploadTrackingPhoto(result.assets[0].uri);
@@ -1012,91 +1526,179 @@ export default function TrackingScreen() {
           },
         });
         console.log("[Tracking] 사진 메타 저장 완료");
+        // 저장 완료 시점에 세션이 이미 바뀌었다면(종료 후 재시작 등) 새 세션 카운터에 반영하지 않음.
+        // 이때는 isFreeMode·산 이름도 이미 초기화된 상태라 분석 이벤트도 함께 건너뛴다.
+        const capturedPhoto: TrackingPhoto = {
+          milestoneIndex: activeWindow.milestoneIndex,
+          localUri: result.assets[0].uri,
+          imageUrl,
+        };
+        // 세션을 나갔다 들어와도 썸네일이 남도록 로컬에도 둔다
+        addLocalTrackingPhoto(capturedSessionId, capturedPhoto);
+
+        if (sessionIdRef.current === capturedSessionId) {
+          const nextPhotoCount = Math.min(
+            photosTakenRef.current + 1,
+            MAX_TRACKING_PHOTOS,
+          );
+          photosTakenRef.current = nextPhotoCount;
+          capturedMilestonesRef.current.add(activeWindow.milestoneIndex);
+          setPhotosTaken(nextPhotoCount);
+          setTrackingPhotos((prev) =>
+            [...prev, capturedPhoto].slice(0, MAX_TRACKING_PHOTOS),
+          );
+
+          const remainingPhotos = MAX_TRACKING_PHOTOS - nextPhotoCount;
+          toast.show(
+            remainingPhotos > 0
+              ? `${remainingPhotos}장 더 찍을 수 있어요!`
+              : "인증 사진을 모두 찍었어요!",
+          );
+
+          logAnalyticsEvent("clive_photo_taken", {
+            tracking_type: isFreeMode ? "free" : "course",
+            mountain_name: sessionMountainName,
+            photo_order: activeWindow.milestoneIndex,
+          });
+        }
       } catch (err) {
-        console.warn("[Tracking] 인증 사진 처리 실패:", err);
-        Sentry.captureException(new Error("TrackingPhotoUploadFailed"));
+        // 409 = 서버에 이 마일스톤 사진이 이미 있다. 재시도해도 같은 결과이고
+        // 업로드만 또 나가므로, 이 마일스톤을 닫아 추가 업로드를 막는다.
+        if (err instanceof ApiError && err.statusCode === 409) {
+          console.warn(
+            "[Tracking] 이미 저장된 마일스톤:",
+            activeWindow.milestoneIndex,
+          );
+          capturedMilestonesRef.current.add(activeWindow.milestoneIndex);
+          toast.show("이 지점의 인증 사진은 이미 남겼어요.", { type: "error" });
+          return;
+        }
+        // 실제 에러를 그대로 올린다. 고정 문자열만 보내면 Sentry에 전부
+        // 한 덩어리로 묶여 업로드 실패인지 중복(409)인지 구분할 수 없다.
+        const statusCode = err instanceof ApiError ? err.statusCode : undefined;
+        console.warn(
+          `[Tracking] 인증 사진 처리 실패 (milestone=${activeWindow.milestoneIndex}, status=${statusCode ?? "-"}):`,
+          err,
+        );
+        Sentry.captureException(err, {
+          tags: { feature: "tracking-photo", statusCode: statusCode ?? "none" },
+          extra: {
+            sessionId: capturedSessionId,
+            milestoneIndex: activeWindow.milestoneIndex,
+            photosTaken: photosTakenRef.current,
+          },
+        });
+        toast.show("사진 저장에 실패했어요. 다시 시도해주세요.", {
+          type: "error",
+        });
       }
+    } finally {
+      isSavingPhotoRef.current = false;
+      if (isMountedRef.current) setIsSavingPhoto(false);
     }
   };
 
-  /** StopConfirmModal → 난이도 체감 화면으로 전환 */
-  const finishTracking = () => {
-    setShowStopModal(false);
-    // 기록 종료 시 항상 세션 완료 API 호출 (정상 인증 여부와 무관)
-    if (sessionId != null) {
-      completeSession(sessionId, {
-        onSuccess: (data) => {
-          if (data.hikingRecordId != null)
-            setHikingRecordId(data.hikingRecordId);
+  /**
+   * 세션을 COMPLETED로 마감한다.
+   * 자유기록은 사용자가 입력한 기록 이름을 함께 보내고, 비워 보내면 서버가 기본 이름을 채운다.
+   * 코스 기록은 코스명으로 표시되므로 이름을 보내지 않는다.
+   */
+  const runCompleteSession = () => {
+    if (sessionId == null) return;
+
+    // completeTracking이 상태를 초기화하므로 지표는 호출 전에 확정해 둔다
+    const trackedMeters = totalPathMeters(recordedCoords);
+    const finishedParams = {
+      tracking_type: isFreeMode ? "free" : "course",
+      mountain_name: sessionMountainName,
+      course_name: isFreeMode ? "" : selectedCourse.name,
+      distance_km: Number((trackedMeters / 1000).toFixed(2)),
+      duration_min: Math.round(elapsedSecondsRef.current / 60),
+    };
+
+    completeSession(
+      { sessionId },
+      {
+        onSuccess: () => {
+          logAnalyticsEvent("tracking_finished", finishedParams);
         },
         onError: (err) => {
           console.warn("[Tracking] 세션 종료 실패:", err);
           Sentry.captureException(new Error("TrackingSessionCompleteFailed"));
         },
-      });
-    }
-    // 자유기록은 난이도 평가 없이 바로 종료
-    if (isFreeMode) {
-      completeTracking(null);
-      return;
-    }
-    setShowDifficultyRating(true);
+      },
+    );
   };
 
-  const DIFFICULTY_COMPARISON = {
-    similar: "SIMILAR",
-    easier: "EASIER",
-    harder: "HARDER",
-  } as const;
+  /** StopConfirmModal → 기록 이름 입력 후 종료 */
+  const finishTracking = () => {
+    setShowStopModal(false);
 
-  /** 난이도 체감 완료 후 피드백 저장 + 상태 초기화 */
-  const completeTracking = (option: "similar" | "easier" | "harder" | null) => {
-    if (hikingRecordId != null && option != null) {
-      saveDifficultyFeedback(
-        { hikingRecordId, comparison: DIFFICULTY_COMPARISON[option] },
-        {
-          onError: (err) =>
-            console.warn("[Tracking] 난이도 피드백 저장 실패:", err),
-        },
+    // complete는 등산 기록을 생성하므로 짧은 세션은 abandon으로 폐기
+    const tooShortToRecord =
+      elapsedSecondsRef.current < MIN_RECORD_DURATION_SEC;
+
+    // 기록이 남지 않으므로 이름 입력 단계도 건너뛴다
+    if (tooShortToRecord) {
+      if (sessionId != null) {
+        abandonSession(sessionId, {
+          onError: (err) => {
+            console.warn("[Tracking] 세션 폐기 실패:", err);
+            Sentry.captureException(new Error("TrackingSessionAbandonFailed"));
+          },
+        });
+      }
+      completeTracking();
+      toast.show(
+        `${MIN_RECORD_DURATION_SEC / 60}분 미만은 기록으로 저장되지 않아요`,
       );
+      return;
     }
+
+    runCompleteSession();
+    completeTracking();
+  };
+
+  /** 트래킹 종료 후 상태 초기화 — 난이도 체감은 기록 상세 화면에서 최초 조회 시 물어본다 */
+  const completeTracking = () => {
     if (isLiveActivityEnabled)
       LiveActivity.stop().catch((e: unknown) => {
         console.warn("[LiveActivity] stop() 실패:", e);
       });
     stopLocationTask().catch(() => {});
     disconnectSocket();
-    setShowDifficultyRating(false);
     setIsTracking(false);
     setIsPaused(false);
     setIsFreeMode(false);
-    setElapsedSeconds(0);
-    setShowTooltip(true);
+    elapsedSecondsRef.current = 0;
     setShowSummitSheet(false);
     setHasSummited(false);
+    // 세션이 끝났으니 로컬에 캐시한 인증 사진도 치운다
+    if (sessionIdRef.current != null)
+      clearLocalTrackingPhotos(sessionIdRef.current);
     setSessionId(null);
-    setHikingRecordId(null);
+    setRestoredMountainName(null);
     setPhotoWindow(null);
+    setPhotosTaken(0);
+    photosTakenRef.current = 0;
+    capturedMilestonesRef.current = new Set();
+    setTrackingPhotos([]);
     summitPhotoWindowRef.current = null;
-    setCollapsed(false);
+    setSummitMilestoneIndex(null);
+    // isFreeSelected는 일부러 초기화하지 않는다. 코스 기록을 마치면 그 코스가
+    // 선택된 채로 남는 것과 같이, 자유 기록을 마치면 "코스 선택 안 함"이 남아야
+    // 한다. 여기서 false로 되돌리면 selectedCourseId가 null인 상태와 겹쳐
+    // 자동 선택 effect가 첫 코스를 다시 고른다.
     setRecordedCoords([]);
+    lastRecordedCoordRef.current = null;
   };
 
-  // GPS로 정상 부근 감지 시 자동으로 정상 시트 표시
-  // TODO: 실제 구현 시 GPS 좌표와 정상 좌표를 비교해 isAtSummit 업데이트
-  useEffect(() => {
-    if (isTracking && isAtSummit) {
-      setShowSummitSheet(true);
-    }
-  }, [isAtSummit, isTracking]);
-
-  const floatingCardBottom = COLLAPSED_PEEK_HEIGHT + FLOATING_CARD_GAP;
 
   return (
     <View className="flex-1 bg-fill-stronger">
       {/* 트래킹 중 탭바 숨기기 */}
       <Tabs.Screen
-        options={{ tabBarStyle: isTracking ? { display: "none" } : undefined }}
+        options={{ tabBarStyle: { display: "none" } }}
       />
 
       {/* 지도 영역 */}
@@ -1104,26 +1706,26 @@ export default function TrackingScreen() {
         <NaverMapView
           ref={mapRef}
           style={styles.map}
-          camera={{
-            latitude: 37.4449,
-            longitude: 126.9636,
-            zoom: 12,
-          }}
+          initialCamera={FALLBACK_CAMERA}
+          isShowZoomControls={false}
           mapPadding={{
             bottom: isTracking
               ? trackingSheetHeight
-              : collapsed
-                ? COLLAPSED_PEEK_HEIGHT
-                : 448,
-            top: 0,
+              : COURSE_CAROUSEL_AREA_HEIGHT + insets.bottom,
+            // 기록 전엔 뒤로가기·산 이름 칩 아래로 경로가 들어오게 여유를 둔다
+            top: isTracking ? 0 : TRACKING_COURSE_CARD_TOP + HEADER_CONTROL_HEIGHT + 24,
             left: 0,
             right: 0,
           }}
           onCameraChanged={({ reason }) => {
-            if (reason === "Gesture") setIsFollowingUser(false);
+            if (reason === "Gesture") {
+              didUserMoveMapRef.current = true;
+              setIsFollowingUser(false);
+            }
           }}
         >
-          {staticMapOverlays}
+          {courseOverlays}
+          {recordedPathOverlays}
 
           {/* 현재 사용자 위치 마커 — 삼각형(11×9) + 원(28×28), 삼각형이 원 위에 겹침 */}
           {markerCoord && isTracking && (
@@ -1174,7 +1776,7 @@ export default function TrackingScreen() {
         </NaverMapView>
 
         {/* 사진 윈도우 배너 — 지도 위 오버레이 */}
-        {isTracking && photoWindow?.status === "OPEN" && (
+        {isTracking && isPhotoWindowOpen && (
           <View
             style={{
               position: "absolute",
@@ -1192,11 +1794,13 @@ export default function TrackingScreen() {
         )}
       </View>
 
-      {/* 트래킹 중 — 상단 코스 카드 (자유기록 제외) */}
-      {isTracking && !isFreeMode && (
-        <TrackingCourseCard
-          course={selectedCourse}
-          style={{ top: TRACKING_COURSE_CARD_TOP }}
+      {/* 트래킹 중 — 우측 레일 (카메라 + 인증 사진 슬롯) */}
+      {isTracking && !showSummitSheet && (
+        <TrackingRail
+          isPhotoWindowOpen={isPhotoWindowOpen || isSummitPhotoOpen}
+          isBusy={isSavingPhoto}
+          photos={trackingPhotos}
+          onCameraPress={handleCameraPress}
         />
       )}
 
@@ -1206,9 +1810,7 @@ export default function TrackingScreen() {
         style={{
           bottom: isTracking
             ? trackingSheetHeight + LOCATION_BUTTON_GAP
-            : collapsed
-              ? floatingCardBottom + FLOATING_CARD_GAP
-              : 448 + FLOATING_CARD_GAP,
+            : COURSE_CAROUSEL_AREA_HEIGHT + insets.bottom + LOCATION_BUTTON_GAP,
           ...SHADOW,
         }}
         onPress={() => {
@@ -1225,32 +1827,65 @@ export default function TrackingScreen() {
         <LocationIcon />
       </TouchableOpacity>
 
-      {/* Expanded 바텀시트 */}
-      {!isTracking && !collapsed && (
-        <CourseSelectSheet
-          mountain={nearbyData?.mountain}
-          courses={nearbyData?.courses}
-          isLoading={isNearbyLoading}
-          selectedCourseId={selectedCourseId_num}
-          onSelectCourse={(id) => setSelectedCourseId(String(id))}
-          onFreeRecord={handleFreeRecord}
-          onStartCountdown={startCountdown}
-          onCollapse={() => setCollapsed(true)}
+      {/* 기록 전 — 좌상단 뒤로가기 (탭바를 숨기므로 나갈 길이 필요) */}
+      {!isTracking && (
+        <TouchableOpacity
+          className="absolute left-4 h-11 w-11 items-center justify-center rounded-full bg-fill-normal"
+          style={{ top: TRACKING_COURSE_CARD_TOP, ...SHADOW }}
+          onPress={() => {
+            if (router.canGoBack()) router.back();
+            else router.navigate("/(tabs)");
+          }}
+        >
+          <ChevronLeftIcon />
+        </TouchableOpacity>
+      )}
+
+      {/* 기록 전 — 우상단 산 선택 드롭다운 */}
+      {!isTracking && (
+        <MountainDropdown
+          selected={
+            activeMountain?.mountainId != null && activeMountain.name
+              ? { mountainId: activeMountain.mountainId, name: activeMountain.name }
+              : undefined
+          }
+          options={mountainOptions}
+          onSelect={(id) => {
+            setSelectedMountainId(id);
+            setSelectedCourseId(null);
+            setIsFreeSelected(false);
+          }}
+          style={{ top: TRACKING_COURSE_CARD_TOP }}
         />
       )}
 
-      {/* Collapsed 바텀시트 */}
-      {!isTracking && collapsed && (
-        <CollapsedCourseCard
-          course={selectedCourse}
-          onExpand={() => setCollapsed(false)}
-          onStartCountdown={startCountdown}
+      {/* 기록 전 — 하단 코스 캐러셀 + 시작 버튼 */}
+      {!isTracking && (
+        <CourseCarousel
+          courses={activeCourses}
+          isLoading={isActiveLoading}
+          selectedCourseId={isFreeSelected ? null : selectedCourseId_num}
+          isFreeSelected={isFreeSelected}
+          onSelectCourse={(id) => {
+            setIsFreeSelected(false);
+            setSelectedCourseId(String(id));
+          }}
+          onSelectFree={() => {
+            setIsFreeSelected(true);
+            setSelectedCourseId(null);
+          }}
+          onStart={() => {
+            if (isFreeSelected) handleFreeRecord();
+            else if (selectedCourseId_num != null) startCountdown(false);
+          }}
+          bottomInset={insets.bottom}
         />
       )}
 
-      {/* 트래킹 중 바텀시트 */}
+      {/* 트래킹 중 하단 — 정상 시트 또는 상태 카드. 지도 위에 떠 있다 */}
       {isTracking && (
         <View
+          className="absolute bottom-0 left-0 right-0"
           onLayout={(e: LayoutChangeEvent) =>
             setTrackingSheetHeight(e.nativeEvent.layout.height)
           }
@@ -1258,30 +1893,29 @@ export default function TrackingScreen() {
           {showSummitSheet ? (
             <SummitSheet
               onCertify={() => {
-                // 정상 인증 → 현재 photoWindow 저장 후 하산 시트로 전환
-                summitPhotoWindowRef.current = photoWindow;
+                // 정상 인증 → 인증 사진 창 확보 후 하산 시트로 전환.
+                // 정상 알림으로 이미 확보해 둔 창이 있으면 유지하고(4/4 촬영
+                // 창이 누락된 경우에도 촬영 가능), 없을 때만 현재 창을 쓴다.
+                const summitWindow =
+                  summitPhotoWindowRef.current ?? photoWindow;
+                summitPhotoWindowRef.current = summitWindow;
+                setSummitMilestoneIndex(summitWindow?.milestoneIndex ?? null);
                 setHasSummited(true);
                 setShowSummitSheet(false);
               }}
               onNotYet={() => setShowSummitSheet(false)}
             />
           ) : (
-            <TrackingSheet
-              elapsedSeconds={elapsedSeconds}
-              isPaused={isPaused}
-              showTooltip={showTooltip}
-              isFreeMode={isFreeMode}
-              isPhotoWindowOpen={photoWindow?.status === "OPEN" || hasSummited}
-              hasSummited={hasSummited}
-              timeToTarget={timeToTarget}
-              distanceToTarget={distanceToTarget}
-              onDismissTooltip={() => setShowTooltip(false)}
-              onCameraPress={handleCameraPress}
-              onPause={pauseTracking}
-              onResume={resumeTracking}
-              onStop={requestStop}
-              onSummit={() => setShowSummitSheet(true)}
-            />
+            <View style={{ paddingBottom: insets.bottom + 16 }}>
+              <TrackingStatusCard
+                course={isFreeMode ? null : selectedCourse}
+                elapsedSecondsRef={elapsedSecondsRef}
+                isPaused={isPaused}
+                onPause={pauseTracking}
+                onResume={resumeTracking}
+                onStop={requestStop}
+              />
+            </View>
           )}
         </View>
       )}
@@ -1304,6 +1938,12 @@ export default function TrackingScreen() {
         }}
       />
 
+      {/* 근처에 산이 없을 때 */}
+      <NoNearbyMountainModal
+        visible={showNoNearbyMountainModal}
+        onClose={() => setShowNoNearbyMountainModal(false)}
+      />
+
       {/* 기록 종료 확인 모달 */}
       <StopConfirmModal
         visible={showStopModal}
@@ -1311,19 +1951,6 @@ export default function TrackingScreen() {
         onConfirm={finishTracking}
       />
 
-      {/* 난이도 체감 모달 */}
-      <DifficultyRatingModal
-        mountainId={
-          mountainIdParameter
-            ? Number(mountainIdParameter)
-            : nearbyData?.mountain?.mountainId
-        }
-        visible={showDifficultyRating}
-        course={selectedCourse}
-        mountainName={nearbyData?.mountain?.name ?? ""}
-        onClose={() => completeTracking(null)}
-        onComplete={completeTracking}
-      />
     </View>
   );
 }

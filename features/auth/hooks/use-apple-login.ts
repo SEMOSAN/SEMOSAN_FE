@@ -1,5 +1,5 @@
 import { api } from "@/lib/api";
-import { tokenStorage } from "@/lib/auth/tokenStorage";
+import { startSession } from "@/lib/auth/session";
 import {
   AppleLoginBody,
   ENDPOINTS,
@@ -18,11 +18,10 @@ async function appleLogin(body: AppleLoginBody): Promise<OAuthLoginResponse> {
 export function useAppleLogin() {
   return useMutation({
     mutationFn: appleLogin,
-    onSuccess: async ({ accessToken, refreshToken }) => {
+    onSuccess: async ({ accessToken, refreshToken, onboardingCompleted }) => {
       if (accessToken && refreshToken) {
-    console.log("✅ accessToken:", accessToken);  // 임시 추가
-    await tokenStorage.setTokens(accessToken, refreshToken);
-  }
+        await startSession(accessToken, refreshToken, !!onboardingCompleted);
+      }
     },
   });
 }

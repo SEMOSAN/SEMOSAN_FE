@@ -1,5 +1,5 @@
 import { api } from "@/lib/api";
-import { tokenStorage } from "@/lib/auth/tokenStorage";
+import { startSession } from "@/lib/auth/session";
 import { ENDPOINTS, OAuthLoginResponse } from "@/types/api.generated";
 import { login } from "@react-native-kakao/user";
 import { useMutation } from "@tanstack/react-query";
@@ -19,9 +19,9 @@ export function useKakaoLogin() {
 
       return data;
     },
-    onSuccess: async ({ accessToken, refreshToken }) => {
+    onSuccess: async ({ accessToken, refreshToken, onboardingCompleted }) => {
       if (accessToken && refreshToken) {
-        await tokenStorage.setTokens(accessToken, refreshToken);
+        await startSession(accessToken, refreshToken, !!onboardingCompleted);
       }
     },
   });

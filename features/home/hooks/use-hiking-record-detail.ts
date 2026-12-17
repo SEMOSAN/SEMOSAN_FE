@@ -11,6 +11,8 @@ export type RecordPhotoMarker = {
 
 export type HikingRecordDetail = {
   hikingRecordId: number;
+  /** 기록 이름 — 사용자가 새로 지었으면 그 이름, 아니면 서버 기본 이름 */
+  recordName?: string;
   distanceMeters?: number;
   durationSeconds?: number;
   maxAltitudeMeters?: number;

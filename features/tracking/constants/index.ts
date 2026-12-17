@@ -119,10 +119,13 @@ export const COUNTDOWN_NUMBER_STYLE = {
 } as const;
 
 /** 트래킹 타이머 타이포그래피 */
+/** 트래킹 타이머 — Lexend 600 / 32px / 150% / +0.64px. Lexend는 타이포 토큰에 없어 상수로 둔다 */
 export const TRACKING_TIMER_STYLE = {
   fontFamily: 'Lexend-SemiBold',
-  fontSize: 48,
-  letterSpacing: -0.75,
+  fontSize: 32,
+  lineHeight: 48,
+  letterSpacing: 0.64,
+  textAlign: 'center',
 } as const;
 
 export const TRAIL_BAR_COLORS = ['#507EF4', '#4ADE80', '#FFD40D', '#FF5249'] as const;
@@ -147,6 +150,9 @@ export const LOCATION_BUTTON_GAP = 18;
 
 export const TRACKING_SHEET_HEIGHT = 220;
 
+
+/** 자유기록 기록 이름 최대 길이 — 서버 검증 한도(초과 시 400) */
+export const RECORD_NAME_MAX_LENGTH = 30;
 
 export const COLLAPSED_PEEK_HEIGHT = 24;
 export const FLOATING_CARD_GAP = 16;

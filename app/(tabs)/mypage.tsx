@@ -4,14 +4,18 @@ import { MenuChevronIcon } from "@/features/mypage/components/menu-chevron-icon"
 import { MenuRow } from "@/features/mypage/components/menu-row";
 import { ProfileAvatar } from "@/features/mypage/components/profile-avatar";
 import { SectionDivider } from "@/features/mypage/components/section-divider";
-import { APP_VERSION } from "@/features/mypage/constants";
+import {
+  APP_VERSION,
+  INQUIRY_URL,
+  NOTICE_URL,
+} from "@/features/mypage/constants";
 import {
   HIKING_LEVEL_LABEL,
   useProfile,
 } from "@/features/mypage/hooks/use-profile";
 import { usePrefetchSavedMountains } from "@/features/mountains/hooks/use-saved-mountains";
-import { useFocusEffect } from "expo-router";
-import { useRouter } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
+import * as WebBrowser from "expo-web-browser";
 import { useCallback } from "react";
 import { Alert, ScrollView, Text, TouchableOpacity, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -42,6 +46,14 @@ export default function MyPageScreen() {
   ];
 
   const serviceItems = [
+    {
+      label: "공지사항",
+      onPress: () => WebBrowser.openBrowserAsync(NOTICE_URL),
+    },
+    {
+      label: "1:1 문의하기",
+      onPress: () => WebBrowser.openBrowserAsync(INQUIRY_URL),
+    },
     { label: "권한 관리", onPress: () => router.push("/mypage/permissions") },
     { label: "이용약관", onPress: () => router.push("/mypage/terms") },
     {
@@ -61,8 +73,9 @@ export default function MyPageScreen() {
           {
             text: "로그아웃",
             style: "destructive",
+            // 서버 응답과 무관하게 세션은 정리되므로 onSettled 에서 이동한다.
             onPress: () =>
-              logout(undefined, { onSuccess: () => router.replace("/login") }),
+              logout(undefined, { onSettled: () => router.replace("/login") }),
           },
         ]),
     },
@@ -75,9 +88,10 @@ export default function MyPageScreen() {
           {
             text: "탈퇴",
             style: "destructive",
+            // 이미 탈퇴된 계정이라 401 이 떨어져도 로그인 화면으로 빠져나가야 한다.
             onPress: () =>
               withdraw(undefined, {
-                onSuccess: () => router.replace("/login"),
+                onSettled: () => router.replace("/login"),
               }),
           },
         ]),

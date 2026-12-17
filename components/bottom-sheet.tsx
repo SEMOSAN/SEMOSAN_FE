@@ -23,6 +23,7 @@ type Props = {
   scrollEnabled?: boolean;
   onDetailOpenChange?: (isOpen: boolean) => void;
   closeSelectedToken?: number;
+  selectedMountainId?: number | null;
 };
 
 const TABS: Tab[] = ["내 기록", "큐레이션"];
@@ -38,6 +39,7 @@ export default function BottomSheet({
   scrollEnabled = false,
   onDetailOpenChange,
   closeSelectedToken,
+  selectedMountainId,
 }: Props) {
   const router = useRouter();
   const [internalTab, setInternalTab] = useState<Tab>("내 기록");
@@ -59,6 +61,12 @@ export default function BottomSheet({
       setSelectedCard(null);
     }
   }, [closeSelectedToken]);
+
+  useEffect(() => {
+    if (selectedMountainId == null) return;
+    const card = cards?.find((c) => c.mountainId === selectedMountainId);
+    if (card) setSelectedCard(card);
+  }, [selectedMountainId, cards]);
 
   const { data: mountainRecords } = useMyMountainRecords(
     selectedCard?.mountainId,
@@ -87,7 +95,8 @@ export default function BottomSheet({
                   id: String(record?.sessionId ?? hikingRecordId),
                   hikingRecordId: String(hikingRecordId ?? ""),
                   name: selectedCard.mountainName,
-                  courseName: record?.courseName ?? "",
+                  // 상세 조회 전에 헤더에 보여줄 이름 — 새로 지은 이름이 우선
+                  courseName: record?.recordName || record?.courseName || "",
                   courseId: String(record?.courseId ?? ""),
                   imageUri: "",
                   distance: String(record?.distance ?? ""),

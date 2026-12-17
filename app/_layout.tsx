@@ -3,17 +3,15 @@ import { isExpoGo } from "@/constants/platform";
 import { useAuthState } from "@/features/auth/hooks/use-auth-state";
 import { useAppState } from "@/hooks/use-app-state";
 import { useOnlineManager } from "@/hooks/use-online-manager";
+import { AppUpdateGate } from "@/features/app-update/components/app-update-gate";
 import { usePushNotification } from "@/hooks/use-push-notification";
 import { useReactQueryDevTools } from "@dev-plugins/react-query";
 import { Lexend_700Bold, useFonts } from "@expo-google-fonts/lexend";
 import { initializeKakaoSDK } from "@react-native-kakao/core";
 import { DefaultTheme, ThemeProvider } from "@react-navigation/native";
 import * as Sentry from "@sentry/react-native";
-import {
-  QueryClient,
-  QueryClientProvider,
-  focusManager,
-} from "@tanstack/react-query";
+import { queryClient } from "@/lib/query-client";
+import { QueryClientProvider, focusManager } from "@tanstack/react-query";
 import * as Notifications from "expo-notifications";
 import { Redirect, Stack } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
@@ -26,22 +24,9 @@ import "../global.css";
 
 // 포어그라운드에서도 알림 배너 표시
 Notifications.setNotificationHandler({
-  handleNotification: async (notification) => {
-    const data = notification.request.content.data as { type?: string } | null;
-    const type = data?.type;
-
-    // 트래킹 푸시: 포어그라운드에서 시스템 배너 차단 (in-app banner 만 노출)
-    // mixed payload 로 백엔드가 notification + data 둘 다 보내므로 중복 방지
-    if (type === 'TRACKING_PHOTO_MILESTONE' || type === 'TRACKING_SUMMIT_REACHED') {
-      return {
-        shouldShowBanner: true,
-        shouldShowList: true,
-        shouldPlaySound: true,
-        shouldSetBadge: true,
-      };
-    }
-
-    // 그 외 (커뮤니티/세모피드 등): 시스템 배너 그대로 표시
+  handleNotification: async () => {
+    // 모든 타입에 대해 시스템 배너를 그대로 표시한다.
+    // (이전에는 트래킹 타입을 분기했지만 두 갈래가 같은 값을 반환해 동작이 동일했다)
     return {
       shouldShowBanner: true,
       shouldShowList: true,
@@ -70,9 +55,11 @@ function onAppStateChange(status: AppStateStatus) {
     focusManager.setFocused(status === "active");
   }
 }
-const queryClient = new QueryClient({
-  defaultOptions: { queries: { retry: 2, staleTime: 1000 * 60 * 5 } },
-});
+// 개발 빌드에서만 마운트해 프로덕션에서 DevTools 훅이 실행되지 않도록 한다
+function ReactQueryDevTools(): null {
+  useReactQueryDevTools(queryClient);
+  return null;
+}
 
 export const unstable_settings = {
   anchor: "(tabs)",
@@ -86,8 +73,6 @@ function RootLayout(): React.JSX.Element | null {
     "Lexend-SemiBold": require("../assets/fonts/Lexend-SemiBold.ttf"),
     Lexend_700Bold,
   });
-
-  useReactQueryDevTools(queryClient);
 
   useOnlineManager();
 
@@ -177,12 +162,25 @@ function RootLayout(): React.JSX.Element | null {
               options={{ headerShown: false }}
             />
             <Stack.Screen
+              name="notifications"
+              options={{ headerShown: false }}
+            />
+            <Stack.Screen
+              name="semofeed/[id]"
+              options={{ headerShown: false, presentation: "transparentModal" }}
+            />
+            <Stack.Screen
               name="mypage/terms"
               options={{ headerShown: false }}
             />
           </Stack>
+          {__DEV__ && <ReactQueryDevTools />}
           {authStatus === "unauthenticated" && <Redirect href="/login" />}
+          {authStatus === "needsOnboarding" && (
+            <Redirect href="/onboarding" />
+          )}
           <Toast />
+          <AppUpdateGate />
           <StatusBar style="dark" />
         </ThemeProvider>
       </GestureHandlerRootView>
