@@ -17,11 +17,13 @@ export type MountainMapItem = {
   visited: boolean;
   visitCount: number;
   imageUrl?: string;
+  themes: string[];
 };
 
 type MountainMapData = {
   hasHikingRecord: boolean;
   mountains: MountainMapItem[];
+  activeThemes: string[];
 };
 
 async function getMountainsMap(bbox: BBox): Promise<MountainMapData> {

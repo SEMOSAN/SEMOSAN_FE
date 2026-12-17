@@ -7,6 +7,13 @@ import {
   SNAP_EXPANDED_WITH_RECORDS,
 } from "@/components/home-bottom-sheet-container";
 import { CrosshairIcon } from "@/components/icons/crosshair-icon";
+import { SnowflakeIcon } from "@/components/icons/snowflake-icon";
+import { SunriseIcon } from "@/components/icons/sunrise-icon";
+import {
+  THEME_MOUNTAIN_PILL_MARKER_HEIGHT,
+  THEME_MOUNTAIN_PILL_MARKER_WIDTH,
+  ThemeMountainPillMarker,
+} from "@/components/map-markers/theme-mountain-pill-marker";
 import {
   UNVISITED_MOUNTAIN_PILL_MARKER_HEIGHT,
   UNVISITED_MOUNTAIN_PILL_MARKER_WIDTH,
@@ -18,6 +25,9 @@ import {
   VisitedMarker,
 } from "@/components/map-markers/visited-marker";
 import NoRecordBottomSheet from "@/components/no-record-bottom-sheet";
+import { ThemeBottomSheet } from "@/features/home/components/theme-bottom-sheet";
+import { ThemeChip } from "@/features/home/components/theme-chip";
+import { isMountainTheme, MountainTheme } from "@/features/home/constants/theme-config";
 import { useMyMountains } from "@/features/home/hooks/use-my-mountains";
 import { useMountainDetail } from "@/features/mountains/hooks/use-mountain-detail";
 import {
@@ -25,6 +35,7 @@ import {
   MountainMapItem,
   useMountainsMap,
 } from "@/features/mountains/hooks/use-mountains-map";
+import { useThemeMountains } from "@/features/mountains/hooks/use-theme-mountains";
 import { useProfile } from "@/features/mypage/hooks/use-profile";
 import {
   NaverMapMarkerOverlay,
@@ -63,8 +74,14 @@ const DEFAULT_REGION: Region = {
   zoom: 8,
 };
 
-// 바텀시트에서 산 카드 선택 시 지도 포커스 확대 레벨
+const KOREA_OVERVIEW_REGION: Region = {
+  latitude: 36.5,
+  longitude: 127.8,
+  zoom: 6.5,
+};
+
 const FOCUS_ZOOM = 14;
+const SNOWFLAKE_MARKER_SIZE = 36;
 
 type VisitedMarkerOverlayProps = {
   mountain: MountainMapItem;
@@ -128,13 +145,29 @@ export const MapHomeView = forwardRef<MapHomeViewRef, MapHomeViewProps>(
     const sheetRef = useRef<HomeBottomSheetRef>(null);
     const [region, setRegion] = useState<Region>(DEFAULT_REGION);
     const [bbox, setBbox] = useState<BBox>(null);
-const [selectedMountainId, setSelectedMountainId] = useState<number | null>(
-      null,
-    );
+    const [selectedMountainId, setSelectedMountainId] = useState<number | null>(null);
+    const [themeActive, setThemeActive] = useState(false);
+    const [selectedThemeMountainId, setSelectedThemeMountainId] = useState<number | null>(null);
+
     const { data: mapData } = useMountainsMap(bbox);
     const hasRecords = mapData?.hasHikingRecord ?? false;
+    const rawActiveTheme = mapData?.activeThemes?.[0];
+    const activeTheme: MountainTheme | null =
+      rawActiveTheme && isMountainTheme(rawActiveTheme) ? rawActiveTheme : null;
 
-    // 선택된 산이 현재 뷰포트 안에 있으면 좌표를 바로 재사용, 없으면 상세 API로 조회
+    useEffect(() => {
+      if (themeActive && activeTheme == null) {
+        setThemeActive(false);
+        setSelectedThemeMountainId(null);
+      }
+    }, [themeActive, activeTheme]);
+
+    const { data: themeMountainsData } = useThemeMountains(
+      themeActive && activeTheme ? activeTheme : null,
+    );
+    const themeMountains = themeMountainsData?.content ?? [];
+    const themeTotalElements = themeMountainsData?.totalElements;
+
     const selectedFromViewport = mapData?.mountains?.find(
       (m) => m.id === selectedMountainId,
     );
@@ -144,11 +177,9 @@ const [selectedMountainId, setSelectedMountainId] = useState<number | null>(
         : NaN,
     );
 
-    // 바텀시트에서 산 카드 선택 시 해당 산 좌표로 지도 카메라 포커스
     useEffect(() => {
       if (selectedMountainId == null) return;
-      const coords =
-        selectedFromViewport ?? selectedMountainDetail?.mountain;
+      const coords = selectedFromViewport ?? selectedMountainDetail?.mountain;
       if (coords?.latitude == null || coords?.longitude == null) return;
       setRegion({
         latitude: coords.latitude,
@@ -156,6 +187,7 @@ const [selectedMountainId, setSelectedMountainId] = useState<number | null>(
         zoom: FOCUS_ZOOM,
       });
     }, [selectedMountainId, selectedFromViewport, selectedMountainDetail]);
+
     const snapExpanded = hasRecords
       ? SNAP_EXPANDED_WITH_RECORDS
       : SNAP_EXPANDED_NO_RECORDS;
@@ -163,8 +195,6 @@ const [selectedMountainId, setSelectedMountainId] = useState<number | null>(
     const { data: profile } = useProfile();
 
     const moveToCurrentLocation = async () => {
-      // onPress에 직접 연결돼 있어 여기서 안 잡으면 unhandled rejection이 된다.
-      // 기기 위치를 못 읽는 상황(위치 서비스 꺼짐 등)에서도 지도는 그대로 둔다.
       try {
         const { status } = await requestForegroundPermissionsAsync();
         if (status !== "granted") return;
@@ -186,6 +216,30 @@ const [selectedMountainId, setSelectedMountainId] = useState<number | null>(
       }
     };
 
+    const handleThemeChipPress = () => {
+      setThemeActive(true);
+      setSelectedMountainId(null);
+      onMountainRecordListOpenChange(false);
+      setRegion(KOREA_OVERVIEW_REGION);
+      sheetRef.current?.expandToDefault();
+    };
+
+    const handleThemeChipClose = () => {
+      setThemeActive(false);
+      setSelectedThemeMountainId(null);
+      sheetRef.current?.collapseToMin();
+    };
+
+    const handleThemeMarkerPress = (mountain: MountainMapItem) => {
+      setSelectedThemeMountainId(mountain.id);
+      setRegion({
+        latitude: mountain.latitude,
+        longitude: mountain.longitude,
+        zoom: FOCUS_ZOOM,
+      });
+      router.push(`/mountains/${mountain.id}`);
+    };
+
     useImperativeHandle(ref, () => ({
       collapseSheet: () => sheetRef.current?.collapseToMin(),
       expandSheet: () => sheetRef.current?.expandToDefault(),
@@ -200,6 +254,10 @@ const [selectedMountainId, setSelectedMountainId] = useState<number | null>(
         [1, 0],
         "clamp",
       ),
+    }));
+
+    const chipButtonStyle = useAnimatedStyle(() => ({
+      bottom: sheetHeight.value + 12,
     }));
 
     const myMountainImageMap = Object.fromEntries(
@@ -229,52 +287,85 @@ const [selectedMountainId, setSelectedMountainId] = useState<number | null>(
             });
           }}
         >
-          {hasRecords
+          {themeActive && activeTheme
             ? mapData?.mountains
-                ?.filter(
-                  (m) =>
-                    m.visited &&
-                    (selectedMountainId == null ||
-                      m.id === selectedMountainId),
-                )
-                .map((mountain) => (
-                  <VisitedMarkerOverlay
-                    key={mountain.id}
-                    mountain={mountain}
-                    selected={mountain.id === selectedMountainId}
-                    imageUri={
-                      myMountainImageMap[mountain.id] ?? mountain.imageUrl
-                    }
-                    onPress={() => {
-                      setSelectedMountainId(mountain.id);
-                      sheetRef.current?.expandToDefault();
-                    }}
-                  />
-                ))
-            : mapData?.mountains?.map((mountain) => (
-                <NaverMapMarkerOverlay
-                  key={`no-record-${mountain.id}`}
-                  latitude={mountain.latitude}
-                  longitude={mountain.longitude}
-                  width={UNVISITED_MOUNTAIN_PILL_MARKER_WIDTH}
-                  height={UNVISITED_MOUNTAIN_PILL_MARKER_HEIGHT}
-                  anchor={{ x: 0.5, y: 0.5 }}
-                  onTap={() => router.push(`/mountains/${mountain.id}`)}
-                >
-                  <View
-                    collapsable={false}
-                    style={{
-                      width: UNVISITED_MOUNTAIN_PILL_MARKER_WIDTH,
-                      height: UNVISITED_MOUNTAIN_PILL_MARKER_HEIGHT,
-                    }}
-                  >
-                    <UnvisitedMountainPillMarker
-                      name={mountain.name ?? ""}
-                      variant="trending"
+                ?.filter((m) => m.themes?.includes(activeTheme))
+                .map((mountain) => {
+                  const isSelected = selectedThemeMountainId === mountain.id;
+                  const w = isSelected ? THEME_MOUNTAIN_PILL_MARKER_WIDTH : SNOWFLAKE_MARKER_SIZE;
+                  const h = isSelected ? THEME_MOUNTAIN_PILL_MARKER_HEIGHT : SNOWFLAKE_MARKER_SIZE;
+                  return (
+                    <NaverMapMarkerOverlay
+                      key={`theme-${mountain.id}`}
+                      latitude={mountain.latitude}
+                      longitude={mountain.longitude}
+                      width={w}
+                      height={h}
+                      anchor={{ x: 0.5, y: 0.5 }}
+                      onTap={() => handleThemeMarkerPress(mountain)}
+                    >
+                      <View
+                        key={isSelected ? "selected" : "default"}
+                        collapsable={false}
+                        style={{ width: w, height: h }}
+                      >
+                        {isSelected ? (
+                          <ThemeMountainPillMarker name={mountain.name} theme={activeTheme} selected />
+                        ) : (
+                          activeTheme === "SUNRISE"
+                            ? <SunriseIcon size={SNOWFLAKE_MARKER_SIZE} />
+                            : <SnowflakeIcon size={SNOWFLAKE_MARKER_SIZE} />
+                        )}
+                      </View>
+                    </NaverMapMarkerOverlay>
+                  );
+                })
+            : hasRecords
+              ? mapData?.mountains
+                  ?.filter(
+                    (m) =>
+                      m.visited &&
+                      (selectedMountainId == null ||
+                        m.id === selectedMountainId),
+                  )
+                  .map((mountain) => (
+                    <VisitedMarkerOverlay
+                      key={mountain.id}
+                      mountain={mountain}
+                      selected={mountain.id === selectedMountainId}
+                      imageUri={
+                        myMountainImageMap[mountain.id] ?? mountain.imageUrl
+                      }
+                      onPress={() => {
+                        setSelectedMountainId(mountain.id);
+                        sheetRef.current?.expandToDefault();
+                      }}
                     />
-                  </View>
-                </NaverMapMarkerOverlay>
-              ))}
+                  ))
+              : mapData?.mountains?.map((mountain) => (
+                  <NaverMapMarkerOverlay
+                    key={`no-record-${mountain.id}`}
+                    latitude={mountain.latitude}
+                    longitude={mountain.longitude}
+                    width={UNVISITED_MOUNTAIN_PILL_MARKER_WIDTH}
+                    height={UNVISITED_MOUNTAIN_PILL_MARKER_HEIGHT}
+                    anchor={{ x: 0.5, y: 0.5 }}
+                    onTap={() => router.push(`/mountains/${mountain.id}`)}
+                  >
+                    <View
+                      collapsable={false}
+                      style={{
+                        width: UNVISITED_MOUNTAIN_PILL_MARKER_WIDTH,
+                        height: UNVISITED_MOUNTAIN_PILL_MARKER_HEIGHT,
+                      }}
+                    >
+                      <UnvisitedMountainPillMarker
+                        name={mountain.name ?? ""}
+                        variant="trending"
+                      />
+                    </View>
+                  </NaverMapMarkerOverlay>
+                ))}
         </NaverMapView>
 
         <LinearGradient
@@ -284,6 +375,18 @@ const [selectedMountainId, setSelectedMountainId] = useState<number | null>(
           style={styles.mapTopGradient}
           pointerEvents="none"
         />
+
+        {/* 설산 명소 모음 칩 */}
+        {activeTheme != null && (
+          <Animated.View style={[styles.themeChipContainer, chipButtonStyle]}>
+            <ThemeChip
+              theme={activeTheme}
+              active={themeActive}
+              onPress={handleThemeChipPress}
+              onClose={handleThemeChipClose}
+            />
+          </Animated.View>
+        )}
 
         {/* 현위치 버튼 - 바텀시트 높이에 따라 이동 */}
         <Animated.View style={[styles.locationButton, locationButtonStyle]}>
@@ -302,7 +405,15 @@ const [selectedMountainId, setSelectedMountainId] = useState<number | null>(
           heightSharedValue={sheetHeight}
           snapExpanded={snapExpanded}
           renderContent={({ scrollEnabled }) =>
-            hasRecords ? (
+            themeActive && activeTheme ? (
+              <ThemeBottomSheet
+                theme={activeTheme}
+                mountains={themeMountains}
+                totalElements={themeTotalElements}
+                scrollEnabled={scrollEnabled}
+                onMountainPress={(mountain) => handleThemeMarkerPress(mountain)}
+              />
+            ) : hasRecords ? (
               <BottomSheet
                 title="다녀온 산"
                 titleCount={myMountains.length}
@@ -345,6 +456,10 @@ const styles = StyleSheet.create({
   },
   bellButton: {
     boxShadow: "0px 2px 2px 0px rgba(0, 0, 0, 0.1)",
+  },
+  themeChipContainer: {
+    position: "absolute",
+    left: 20,
   },
   locationButton: {
     position: "absolute",

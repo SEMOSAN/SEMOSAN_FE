@@ -1,4 +1,7 @@
 import { ResetIcon } from "@/components/icons/reset-icon";
+import { SnowflakeIcon } from "@/components/icons/snowflake-icon";
+import { SunriseIcon } from "@/components/icons/sunrise-icon";
+import { MountainTheme } from "@/features/home/constants/theme-config";
 import {
   DifficultyBottomSheet,
   DifficultyOption,
@@ -21,7 +24,7 @@ import {
 } from "@/features/mountains/components/sort-bottom-sheet";
 import { useUserLocation } from "@/hooks/use-user-location";
 import { useState } from "react";
-import { ScrollView, Text, TouchableOpacity, View } from "react-native";
+import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 type FilterKey = "인기순" | "지역" | "소요시간" | "난이도";
@@ -40,6 +43,7 @@ function getDurationLabel(range: [number, number]): string {
 export default function MountainsScreen() {
   const insets = useSafeAreaInsets();
   const [openFilter, setOpenFilter] = useState<FilterKey | null>(null);
+  const [activeThemeFilter, setActiveThemeFilter] = useState<MountainTheme | null>(null);
   const [sortOption, setSortOption] = useState<SortOption>("popularity");
   const [difficultyOptions, setDifficultyOptions] = useState<
     DifficultyOption[]
@@ -93,6 +97,28 @@ export default function MountainsScreen() {
               <ResetIcon />
             </TouchableOpacity>
           )}
+
+          {/* 설산 명소 토글 칩 */}
+          <TouchableOpacity
+            onPress={() => setActiveThemeFilter((v) => v === "SNOW" ? null : "SNOW")}
+            style={[styles.snowChip, activeThemeFilter === "SNOW" && styles.snowChipActive]}
+          >
+            <SnowflakeIcon size={16} />
+            <Text style={[styles.snowChipLabel, activeThemeFilter === "SNOW" && styles.snowChipLabelActive]}>
+              설산 명소
+            </Text>
+          </TouchableOpacity>
+
+          {/* 해돋이 명소 토글 칩 */}
+          <TouchableOpacity
+            onPress={() => setActiveThemeFilter((v) => v === "SUNRISE" ? null : "SUNRISE")}
+            style={[styles.snowChip, activeThemeFilter === "SUNRISE" && styles.snowChipActive]}
+          >
+            <SunriseIcon size={16} />
+            <Text style={[styles.snowChipLabel, activeThemeFilter === "SUNRISE" && styles.snowChipLabelActive]}>
+              해돋이 명소
+            </Text>
+          </TouchableOpacity>
 
           {(
             [
@@ -188,7 +214,36 @@ export default function MountainsScreen() {
         regionSelections={regionSelections}
         sortOption={sortOption}
         userLocation={userLocation}
+        snowThemeActive={activeThemeFilter !== null}
+        snowTheme={activeThemeFilter ?? "SNOW"}
       />
     </View>
   );
 }
+
+const styles = StyleSheet.create({
+  snowChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: "#E5E7EB",
+    backgroundColor: "#ffffff",
+  },
+  snowChipActive: {
+    backgroundColor: "#464A57",
+    borderColor: "#464A57",
+  },
+  snowChipLabel: {
+    fontFamily: "Pretendard",
+    fontSize: 13,
+    fontWeight: "600",
+    color: "#1A1B1F",
+  },
+  snowChipLabelActive: {
+    color: "#ffffff",
+  },
+});
