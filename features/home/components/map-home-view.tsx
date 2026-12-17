@@ -8,6 +8,7 @@ import {
 } from "@/components/home-bottom-sheet-container";
 import { CrosshairIcon } from "@/components/icons/crosshair-icon";
 import { SnowflakeIcon } from "@/components/icons/snowflake-icon";
+import { SunriseIcon } from "@/components/icons/sunrise-icon";
 import {
   THEME_MOUNTAIN_PILL_MARKER_HEIGHT,
   THEME_MOUNTAIN_PILL_MARKER_WIDTH,
@@ -26,6 +27,7 @@ import {
 import NoRecordBottomSheet from "@/components/no-record-bottom-sheet";
 import { ThemeBottomSheet } from "@/features/home/components/theme-bottom-sheet";
 import { ThemeChip } from "@/features/home/components/theme-chip";
+import { isMountainTheme, MountainTheme } from "@/features/home/constants/theme-config";
 import { useMyMountains } from "@/features/home/hooks/use-my-mountains";
 import { useMountainDetail } from "@/features/mountains/hooks/use-mountain-detail";
 import {
@@ -149,11 +151,15 @@ export const MapHomeView = forwardRef<MapHomeViewRef, MapHomeViewProps>(
 
     const { data: mapData } = useMountainsMap(bbox);
     const hasRecords = mapData?.hasHikingRecord ?? false;
-    const hasSnowTheme = mapData?.activeThemes?.includes("SNOW") ?? false;
+    const rawActiveTheme = mapData?.activeThemes?.[0];
+    const activeTheme: MountainTheme | null =
+      rawActiveTheme && isMountainTheme(rawActiveTheme) ? rawActiveTheme : null;
 
-    const { data: themeMountains = [] } = useThemeMountains(
-      themeActive ? "SNOW" : null,
+    const { data: themeMountainsData } = useThemeMountains(
+      themeActive && activeTheme ? activeTheme : null,
     );
+    const themeMountains = themeMountainsData?.content ?? [];
+    const themeTotalElements = themeMountainsData?.totalElements;
 
     const selectedFromViewport = mapData?.mountains?.find(
       (m) => m.id === selectedMountainId,
@@ -294,9 +300,11 @@ export const MapHomeView = forwardRef<MapHomeViewRef, MapHomeViewProps>(
                         style={{ width: w, height: h }}
                       >
                         {isSelected ? (
-                          <ThemeMountainPillMarker name={mountain.name} selected />
+                          <ThemeMountainPillMarker name={mountain.name} theme={activeTheme ?? "SNOW"} selected />
                         ) : (
-                          <SnowflakeIcon size={SNOWFLAKE_MARKER_SIZE} />
+                          activeTheme === "SUNRISE"
+                            ? <SunriseIcon size={SNOWFLAKE_MARKER_SIZE} />
+                            : <SnowflakeIcon size={SNOWFLAKE_MARKER_SIZE} />
                         )}
                       </View>
                     </NaverMapMarkerOverlay>
@@ -359,9 +367,10 @@ export const MapHomeView = forwardRef<MapHomeViewRef, MapHomeViewProps>(
         />
 
         {/* 설산 명소 모음 칩 */}
-        {hasSnowTheme && (
+        {activeTheme != null && (
           <Animated.View style={[styles.themeChipContainer, chipButtonStyle]}>
             <ThemeChip
+              theme={activeTheme}
               active={themeActive}
               onPress={handleThemeChipPress}
               onClose={handleThemeChipClose}
@@ -386,9 +395,11 @@ export const MapHomeView = forwardRef<MapHomeViewRef, MapHomeViewProps>(
           heightSharedValue={sheetHeight}
           snapExpanded={snapExpanded}
           renderContent={({ scrollEnabled }) =>
-            themeActive ? (
+            themeActive && activeTheme ? (
               <ThemeBottomSheet
+                theme={activeTheme}
                 mountains={themeMountains}
+                totalElements={themeTotalElements}
                 scrollEnabled={scrollEnabled}
                 onMountainPress={(mountain) => handleThemeMarkerPress(mountain)}
               />

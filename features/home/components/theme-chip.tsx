@@ -1,23 +1,31 @@
 import { CloseSmallIcon } from "@/components/icons/close-small-icon";
 import { SnowflakeIcon } from "@/components/icons/snowflake-icon";
+import { SunriseIcon } from "@/components/icons/sunrise-icon";
+import { MountainTheme, THEME_CONFIG } from "@/features/home/constants/theme-config";
 import { StyleSheet, Text, TouchableOpacity } from "react-native";
 
 type Props = {
+  theme: MountainTheme;
   active: boolean;
   onPress: () => void;
   onClose: () => void;
 };
 
-export function ThemeChip({ active, onPress, onClose }: Props) {
+function ThemeIcon({ theme, size }: { theme: MountainTheme; size: number }) {
+  if (theme === "SUNRISE") return <SunriseIcon size={size} />;
+  return <SnowflakeIcon size={size} />;
+}
+
+export function ThemeChip({ theme, active, onPress, onClose }: Props) {
   return (
     <TouchableOpacity
       onPress={active ? undefined : onPress}
       activeOpacity={active ? 1 : 0.7}
       style={[styles.chip, active && styles.chipActive]}
     >
-      <SnowflakeIcon size={18} />
+      <ThemeIcon theme={theme} size={18} />
       <Text style={[styles.label, active && styles.labelActive]}>
-        설산 명소 모음
+        {THEME_CONFIG[theme].label}
       </Text>
       {active && (
         <TouchableOpacity onPress={onClose} hitSlop={8} style={styles.closeBtn}>

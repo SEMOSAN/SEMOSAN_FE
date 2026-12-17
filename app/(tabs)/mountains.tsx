@@ -1,5 +1,7 @@
 import { ResetIcon } from "@/components/icons/reset-icon";
 import { SnowflakeIcon } from "@/components/icons/snowflake-icon";
+import { SunriseIcon } from "@/components/icons/sunrise-icon";
+import { MountainTheme } from "@/features/home/constants/theme-config";
 import {
   DifficultyBottomSheet,
   DifficultyOption,
@@ -41,7 +43,7 @@ function getDurationLabel(range: [number, number]): string {
 export default function MountainsScreen() {
   const insets = useSafeAreaInsets();
   const [openFilter, setOpenFilter] = useState<FilterKey | null>(null);
-  const [snowThemeActive, setSnowThemeActive] = useState(false);
+  const [activeThemeFilter, setActiveThemeFilter] = useState<MountainTheme | null>(null);
   const [sortOption, setSortOption] = useState<SortOption>("popularity");
   const [difficultyOptions, setDifficultyOptions] = useState<
     DifficultyOption[]
@@ -98,12 +100,23 @@ export default function MountainsScreen() {
 
           {/* 설산 명소 토글 칩 */}
           <TouchableOpacity
-            onPress={() => setSnowThemeActive((v) => !v)}
-            style={[styles.snowChip, snowThemeActive && styles.snowChipActive]}
+            onPress={() => setActiveThemeFilter((v) => v === "SNOW" ? null : "SNOW")}
+            style={[styles.snowChip, activeThemeFilter === "SNOW" && styles.snowChipActive]}
           >
             <SnowflakeIcon size={16} />
-            <Text style={[styles.snowChipLabel, snowThemeActive && styles.snowChipLabelActive]}>
+            <Text style={[styles.snowChipLabel, activeThemeFilter === "SNOW" && styles.snowChipLabelActive]}>
               설산 명소
+            </Text>
+          </TouchableOpacity>
+
+          {/* 해돋이 명소 토글 칩 */}
+          <TouchableOpacity
+            onPress={() => setActiveThemeFilter((v) => v === "SUNRISE" ? null : "SUNRISE")}
+            style={[styles.snowChip, activeThemeFilter === "SUNRISE" && styles.snowChipActive]}
+          >
+            <SunriseIcon size={16} />
+            <Text style={[styles.snowChipLabel, activeThemeFilter === "SUNRISE" && styles.snowChipLabelActive]}>
+              해돋이 명소
             </Text>
           </TouchableOpacity>
 
@@ -201,7 +214,8 @@ export default function MountainsScreen() {
         regionSelections={regionSelections}
         sortOption={sortOption}
         userLocation={userLocation}
-        snowThemeActive={snowThemeActive}
+        snowThemeActive={activeThemeFilter !== null}
+        snowTheme={activeThemeFilter ?? "SNOW"}
       />
     </View>
   );

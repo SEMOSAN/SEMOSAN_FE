@@ -1,4 +1,6 @@
 import { SnowflakeIcon } from "@/components/icons/snowflake-icon";
+import { SunriseIcon } from "@/components/icons/sunrise-icon";
+import { MountainTheme } from "@/features/home/constants/theme-config";
 import { StyleSheet } from "react-native";
 import { MountainMarkerTextBox } from "./mountain-marker-textbox";
 
@@ -7,16 +9,22 @@ export const THEME_MOUNTAIN_PILL_MARKER_HEIGHT = 24;
 
 type Props = {
   name: string;
+  theme?: MountainTheme;
   selected?: boolean;
 };
 
 const SELECTED_BG = "#464A57";
 
-export function ThemeMountainPillMarker({ name, selected = false }: Props) {
+function PillLeadingIcon({ theme, size }: { theme: MountainTheme; size: number }) {
+  if (theme === "SUNRISE") return <SunriseIcon size={size} />;
+  return <SnowflakeIcon size={size} />;
+}
+
+export function ThemeMountainPillMarker({ name, theme = "SNOW", selected = false }: Props) {
   return (
     <MountainMarkerTextBox
       name={name}
-      leading={<SnowflakeIcon size={14} />}
+      leading={<PillLeadingIcon theme={theme} size={14} />}
       nameColor={selected ? "#ffffff" : "#464A57"}
       style={[styles.container, selected ? { backgroundColor: SELECTED_BG } : undefined]}
     />

@@ -1,6 +1,7 @@
 import { MountainCard } from "@/features/mountains/components/mountain-card";
 import { useRouter } from "expo-router";
 import { LoadingSpinner } from "@/components/loading-spinner";
+import { MountainTheme } from "@/features/home/constants/theme-config";
 import { FlatList, TouchableOpacity } from "react-native";
 import { useMountains } from "../hooks/use-mountains";
 import { useThemeMountains } from "../hooks/use-theme-mountains";
@@ -24,6 +25,7 @@ type Props = {
   difficultyOptions: DifficultyOption[];
   durationRange: [number, number];
   snowThemeActive?: boolean;
+  snowTheme?: MountainTheme;
 };
 
 export function MountainList({
@@ -33,23 +35,24 @@ export function MountainList({
   difficultyOptions,
   durationRange,
   snowThemeActive = false,
+  snowTheme = "SNOW",
 }: Props) {
   const router = useRouter();
 
   const { data, isPending, isError } = useMountains({
     size: MOUNTAIN_LIST_PAGE_SIZE,
   });
-  const { data: snowMountains = [], isPending: snowPending } = useThemeMountains(
-    snowThemeActive ? "SNOW" : null,
+  const { data: themeMountainsData, isPending: themePending } = useThemeMountains(
+    snowThemeActive ? snowTheme : null,
   );
 
   if (snowThemeActive) {
-    if (snowPending) return <LoadingSpinner fullScreen />;
+    if (themePending) return <LoadingSpinner fullScreen />;
     return (
       <FlatList
         className="flex-1"
         showsVerticalScrollIndicator={false}
-        data={snowMountains}
+        data={themeMountainsData?.content ?? []}
         keyExtractor={(mountain) => String(mountain.mountainId)}
         contentContainerClassName="gap-5 px-5 py-3"
         renderItem={({ item }) => (

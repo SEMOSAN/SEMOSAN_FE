@@ -1,16 +1,20 @@
 import { MountainMapItem } from "@/features/mountains/hooks/use-mountains-map";
+import { MountainTheme, THEME_CONFIG } from "@/features/home/constants/theme-config";
 import { MountainListResponse } from "@/types/api.generated";
 import { Image } from "expo-image";
 import { Pressable, Text, View } from "react-native";
 import { ScrollView } from "react-native-gesture-handler";
 
 type Props = {
+  theme: MountainTheme;
   mountains: MountainListResponse[];
+  totalElements?: number;
   scrollEnabled?: boolean;
   onMountainPress?: (mountain: MountainMapItem) => void;
 };
 
-export function ThemeBottomSheet({ mountains, scrollEnabled = false, onMountainPress }: Props) {
+export function ThemeBottomSheet({ theme, mountains, totalElements, scrollEnabled = false, onMountainPress }: Props) {
+  const count = totalElements ?? mountains.length;
   return (
     <View className="w-full flex-1">
       <ScrollView
@@ -21,10 +25,10 @@ export function ThemeBottomSheet({ mountains, scrollEnabled = false, onMountainP
       >
         <View className="mb-3 flex-row items-center gap-1">
           <Text className="text-label-normal typo-headline-1-semi-bold">
-            설산 명소 모음
+            {THEME_CONFIG[theme].label}
           </Text>
           <Text className="text-secondary-normal typo-headline-1-semi-bold">
-            {mountains.length}
+            {count}
           </Text>
         </View>
 
