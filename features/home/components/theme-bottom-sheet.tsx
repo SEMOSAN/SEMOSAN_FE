@@ -69,6 +69,7 @@ function ThemeMountainCard({
     <Pressable
       className="flex-row items-center gap-3"
       onPress={onPress}
+      accessibilityRole="button"
     >
       <View className="h-16 w-16 overflow-hidden rounded-[10px] bg-fill-stronger">
         {photo ? (

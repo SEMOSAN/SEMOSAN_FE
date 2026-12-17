@@ -155,6 +155,13 @@ export const MapHomeView = forwardRef<MapHomeViewRef, MapHomeViewProps>(
     const activeTheme: MountainTheme | null =
       rawActiveTheme && isMountainTheme(rawActiveTheme) ? rawActiveTheme : null;
 
+    useEffect(() => {
+      if (themeActive && activeTheme == null) {
+        setThemeActive(false);
+        setSelectedThemeMountainId(null);
+      }
+    }, [themeActive, activeTheme]);
+
     const { data: themeMountainsData } = useThemeMountains(
       themeActive && activeTheme ? activeTheme : null,
     );
@@ -211,6 +218,8 @@ export const MapHomeView = forwardRef<MapHomeViewRef, MapHomeViewProps>(
 
     const handleThemeChipPress = () => {
       setThemeActive(true);
+      setSelectedMountainId(null);
+      onMountainRecordListOpenChange(false);
       setRegion(KOREA_OVERVIEW_REGION);
       sheetRef.current?.expandToDefault();
     };
@@ -278,9 +287,9 @@ export const MapHomeView = forwardRef<MapHomeViewRef, MapHomeViewProps>(
             });
           }}
         >
-          {themeActive
+          {themeActive && activeTheme
             ? mapData?.mountains
-                ?.filter((m) => m.themes?.includes("SNOW"))
+                ?.filter((m) => m.themes?.includes(activeTheme))
                 .map((mountain) => {
                   const isSelected = selectedThemeMountainId === mountain.id;
                   const w = isSelected ? THEME_MOUNTAIN_PILL_MARKER_WIDTH : SNOWFLAKE_MARKER_SIZE;
@@ -296,11 +305,12 @@ export const MapHomeView = forwardRef<MapHomeViewRef, MapHomeViewProps>(
                       onTap={() => handleThemeMarkerPress(mountain)}
                     >
                       <View
+                        key={isSelected ? "selected" : "default"}
                         collapsable={false}
                         style={{ width: w, height: h }}
                       >
                         {isSelected ? (
-                          <ThemeMountainPillMarker name={mountain.name} theme={activeTheme ?? "SNOW"} selected />
+                          <ThemeMountainPillMarker name={mountain.name} theme={activeTheme} selected />
                         ) : (
                           activeTheme === "SUNRISE"
                             ? <SunriseIcon size={SNOWFLAKE_MARKER_SIZE} />

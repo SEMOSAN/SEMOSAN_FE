@@ -48,11 +48,23 @@ export function MountainList({
 
   if (snowThemeActive) {
     if (themePending) return <LoadingSpinner fullScreen />;
+    const themeBase = sortMountains(
+      themeMountainsData?.content ?? [],
+      sortOption,
+      userLocation,
+    );
+    const themeFiltered = filterByDifficulty(
+      filterByDuration(
+        filterByRegions(themeBase, regionSelections),
+        durationRange,
+      ),
+      difficultyOptions,
+    );
     return (
       <FlatList
         className="flex-1"
         showsVerticalScrollIndicator={false}
-        data={themeMountainsData?.content ?? []}
+        data={themeFiltered}
         keyExtractor={(mountain) => String(mountain.mountainId)}
         contentContainerClassName="gap-5 px-5 py-3"
         renderItem={({ item }) => (

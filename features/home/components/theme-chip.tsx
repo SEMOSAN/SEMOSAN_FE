@@ -28,7 +28,13 @@ export function ThemeChip({ theme, active, onPress, onClose }: Props) {
         {THEME_CONFIG[theme].label}
       </Text>
       {active && (
-        <TouchableOpacity onPress={onClose} hitSlop={8} style={styles.closeBtn}>
+        <TouchableOpacity
+          onPress={onClose}
+          hitSlop={8}
+          style={styles.closeBtn}
+          accessibilityRole="button"
+          accessibilityLabel="테마 닫기"
+        >
           <CloseSmallIcon size={14} color="#ffffff" />
         </TouchableOpacity>
       )}
