@@ -27,6 +27,7 @@ import NoRecordBottomSheet from "@/components/no-record-bottom-sheet";
 import { ThemeBottomSheet } from "@/features/home/components/theme-bottom-sheet";
 import { ThemeChip } from "@/features/home/components/theme-chip";
 import { useMyMountains } from "@/features/home/hooks/use-my-mountains";
+import { useMountainDetail } from "@/features/mountains/hooks/use-mountain-detail";
 import {
   BBox,
   MountainMapItem,
@@ -47,6 +48,7 @@ import { router } from "expo-router";
 import {
   forwardRef,
   memo,
+  useEffect,
   useImperativeHandle,
   useRef,
   useState,
@@ -83,12 +85,14 @@ type VisitedMarkerOverlayProps = {
   mountain: MountainMapItem;
   selected: boolean;
   imageUri?: string;
+  onPress: () => void;
 };
 
 const VisitedMarkerOverlay = memo(function VisitedMarkerOverlay({
   mountain,
   selected,
   imageUri,
+  onPress,
 }: VisitedMarkerOverlayProps) {
   const [isLoaded, setIsLoaded] = useState(false);
 
@@ -99,7 +103,7 @@ const VisitedMarkerOverlay = memo(function VisitedMarkerOverlay({
       width={VISITED_MARKER_OVERLAY_WIDTH}
       height={VISITED_MARKER_OVERLAY_HEIGHT}
       anchor={{ x: 0.2, y: 1 }}
-      onTap={() => router.push(`/mountains/${mountain.id}`)}
+      onTap={onPress}
     >
       <View
         key={`${selected} ${isLoaded}`}
@@ -150,6 +154,26 @@ export const MapHomeView = forwardRef<MapHomeViewRef, MapHomeViewProps>(
     const { data: themeMountains = [] } = useThemeMountains(
       themeActive ? "SNOW" : null,
     );
+
+    const selectedFromViewport = mapData?.mountains?.find(
+      (m) => m.id === selectedMountainId,
+    );
+    const { data: selectedMountainDetail } = useMountainDetail(
+      selectedMountainId != null && !selectedFromViewport
+        ? selectedMountainId
+        : NaN,
+    );
+
+    useEffect(() => {
+      if (selectedMountainId == null) return;
+      const coords = selectedFromViewport ?? selectedMountainDetail?.mountain;
+      if (coords?.latitude == null || coords?.longitude == null) return;
+      setRegion({
+        latitude: coords.latitude,
+        longitude: coords.longitude,
+        zoom: FOCUS_ZOOM,
+      });
+    }, [selectedMountainId, selectedFromViewport, selectedMountainDetail]);
 
     const snapExpanded = hasRecords
       ? SNAP_EXPANDED_WITH_RECORDS
@@ -280,7 +304,12 @@ export const MapHomeView = forwardRef<MapHomeViewRef, MapHomeViewProps>(
                 })
             : hasRecords
               ? mapData?.mountains
-                  ?.filter((m) => m.visited)
+                  ?.filter(
+                    (m) =>
+                      m.visited &&
+                      (selectedMountainId == null ||
+                        m.id === selectedMountainId),
+                  )
                   .map((mountain) => (
                     <VisitedMarkerOverlay
                       key={mountain.id}
@@ -289,6 +318,10 @@ export const MapHomeView = forwardRef<MapHomeViewRef, MapHomeViewProps>(
                       imageUri={
                         myMountainImageMap[mountain.id] ?? mountain.imageUrl
                       }
+                      onPress={() => {
+                        setSelectedMountainId(mountain.id);
+                        sheetRef.current?.expandToDefault();
+                      }}
                     />
                   ))
               : mapData?.mountains?.map((mountain) => (
