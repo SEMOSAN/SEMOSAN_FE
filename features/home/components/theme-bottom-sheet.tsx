@@ -1,15 +1,16 @@
+import { MountainMapItem } from "@/features/mountains/hooks/use-mountains-map";
 import { MountainListResponse } from "@/types/api.generated";
 import { Image } from "expo-image";
-import { router } from "expo-router";
 import { Pressable, Text, View } from "react-native";
 import { ScrollView } from "react-native-gesture-handler";
 
 type Props = {
   mountains: MountainListResponse[];
   scrollEnabled?: boolean;
+  onMountainPress?: (mountain: MountainMapItem) => void;
 };
 
-export function ThemeBottomSheet({ mountains, scrollEnabled = false }: Props) {
+export function ThemeBottomSheet({ mountains, scrollEnabled = false, onMountainPress }: Props) {
   return (
     <View className="w-full flex-1">
       <ScrollView
@@ -32,7 +33,17 @@ export function ThemeBottomSheet({ mountains, scrollEnabled = false }: Props) {
             <ThemeMountainCard
               key={mountain.mountainId}
               mountain={mountain}
-              onPress={() => router.push(`/mountains/${mountain.mountainId}`)}
+              onPress={() =>
+                onMountainPress?.({
+                  id: mountain.mountainId ?? 0,
+                  name: mountain.name ?? "",
+                  latitude: mountain.latitude ?? 0,
+                  longitude: mountain.longitude ?? 0,
+                  visited: false,
+                  visitCount: 0,
+                  themes: ["SNOW"],
+                })
+              }
             />
           ))}
         </View>

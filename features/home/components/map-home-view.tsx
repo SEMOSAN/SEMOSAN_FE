@@ -7,6 +7,7 @@ import {
   SNAP_EXPANDED_WITH_RECORDS,
 } from "@/components/home-bottom-sheet-container";
 import { CrosshairIcon } from "@/components/icons/crosshair-icon";
+import { SnowflakeIcon } from "@/components/icons/snowflake-icon";
 import {
   THEME_MOUNTAIN_PILL_MARKER_HEIGHT,
   THEME_MOUNTAIN_PILL_MARKER_WIDTH,
@@ -69,7 +70,14 @@ const DEFAULT_REGION: Region = {
   zoom: 8,
 };
 
+const KOREA_OVERVIEW_REGION: Region = {
+  latitude: 36.5,
+  longitude: 127.8,
+  zoom: 6.5,
+};
+
 const FOCUS_ZOOM = 14;
+const SNOWFLAKE_MARKER_SIZE = 36;
 
 type VisitedMarkerOverlayProps = {
   mountain: MountainMapItem;
@@ -133,6 +141,7 @@ export const MapHomeView = forwardRef<MapHomeViewRef, MapHomeViewProps>(
     const [bbox, setBbox] = useState<BBox>(null);
     const [selectedMountainId, setSelectedMountainId] = useState<number | null>(null);
     const [themeActive, setThemeActive] = useState(false);
+    const [selectedThemeMountainId, setSelectedThemeMountainId] = useState<number | null>(null);
 
     const { data: mapData } = useMountainsMap(bbox);
     const hasRecords = mapData?.hasHikingRecord ?? false;
@@ -172,15 +181,18 @@ export const MapHomeView = forwardRef<MapHomeViewRef, MapHomeViewProps>(
 
     const handleThemeChipPress = () => {
       setThemeActive(true);
+      setRegion(KOREA_OVERVIEW_REGION);
       sheetRef.current?.expandToDefault();
     };
 
     const handleThemeChipClose = () => {
       setThemeActive(false);
+      setSelectedThemeMountainId(null);
       sheetRef.current?.collapseToMin();
     };
 
     const handleThemeMarkerPress = (mountain: MountainMapItem) => {
+      setSelectedThemeMountainId(mountain.id);
       setRegion({
         latitude: mountain.latitude,
         longitude: mountain.longitude,
@@ -239,27 +251,33 @@ export const MapHomeView = forwardRef<MapHomeViewRef, MapHomeViewProps>(
           {themeActive
             ? mapData?.mountains
                 ?.filter((m) => m.themes?.includes("SNOW"))
-                .map((mountain) => (
-                  <NaverMapMarkerOverlay
-                    key={`theme-${mountain.id}`}
-                    latitude={mountain.latitude}
-                    longitude={mountain.longitude}
-                    width={THEME_MOUNTAIN_PILL_MARKER_WIDTH}
-                    height={THEME_MOUNTAIN_PILL_MARKER_HEIGHT}
-                    anchor={{ x: 0.5, y: 0.5 }}
-                    onTap={() => handleThemeMarkerPress(mountain)}
-                  >
-                    <View
-                      collapsable={false}
-                      style={{
-                        width: THEME_MOUNTAIN_PILL_MARKER_WIDTH,
-                        height: THEME_MOUNTAIN_PILL_MARKER_HEIGHT,
-                      }}
+                .map((mountain) => {
+                  const isSelected = selectedThemeMountainId === mountain.id;
+                  const w = isSelected ? THEME_MOUNTAIN_PILL_MARKER_WIDTH : SNOWFLAKE_MARKER_SIZE;
+                  const h = isSelected ? THEME_MOUNTAIN_PILL_MARKER_HEIGHT : SNOWFLAKE_MARKER_SIZE;
+                  return (
+                    <NaverMapMarkerOverlay
+                      key={`theme-${mountain.id}`}
+                      latitude={mountain.latitude}
+                      longitude={mountain.longitude}
+                      width={w}
+                      height={h}
+                      anchor={{ x: 0.5, y: 0.5 }}
+                      onTap={() => handleThemeMarkerPress(mountain)}
                     >
-                      <ThemeMountainPillMarker name={mountain.name} />
-                    </View>
-                  </NaverMapMarkerOverlay>
-                ))
+                      <View
+                        collapsable={false}
+                        style={{ width: w, height: h }}
+                      >
+                        {isSelected ? (
+                          <ThemeMountainPillMarker name={mountain.name} selected />
+                        ) : (
+                          <SnowflakeIcon size={SNOWFLAKE_MARKER_SIZE} />
+                        )}
+                      </View>
+                    </NaverMapMarkerOverlay>
+                  );
+                })
             : hasRecords
               ? mapData?.mountains
                   ?.filter((m) => m.visited)
@@ -339,6 +357,7 @@ export const MapHomeView = forwardRef<MapHomeViewRef, MapHomeViewProps>(
               <ThemeBottomSheet
                 mountains={themeMountains}
                 scrollEnabled={scrollEnabled}
+                onMountainPress={(mountain) => handleThemeMarkerPress(mountain)}
               />
             ) : hasRecords ? (
               <BottomSheet
