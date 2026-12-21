@@ -23,24 +23,17 @@ export async function endSession(): Promise<void> {
 
 /**
  * 로그인 성공 직후 호출. 토큰 저장 후 인증 상태를 켠다.
- * onboardingCompleted 가 false 면, 다음 앱 재시작 시에도 온보딩 화면으로
- * 돌아갈 수 있도록 로컬에 "온보딩 미완료" 표시를 남겨둔다.
+ * 온보딩 단계가 없어져 신규 가입자도 바로 홈으로 진입한다.
  */
 export async function startSession(
   accessToken: string,
   refreshToken: string,
-  onboardingCompleted: boolean,
 ): Promise<void> {
   await tokenStorage.setTokens(accessToken, refreshToken);
-  await tokenStorage.setOnboardingPending(!onboardingCompleted);
 
   // 서버가 로그인 시점에 이 유저의 FCM 토큰을 정리하므로 매번 다시 등록한다.
   // 화면 전환을 네트워크에 묶지 않도록 기다리지 않는다(실패는 내부에서 처리).
   void registerFcmToken({ requestPermission: false });
 
-  if (onboardingCompleted) {
-    authState.setAuthenticated();
-  } else {
-    authState.setNeedsOnboarding();
-  }
+  authState.setAuthenticated();
 }

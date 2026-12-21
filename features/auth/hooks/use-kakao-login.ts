@@ -19,9 +19,9 @@ export function useKakaoLogin() {
 
       return data;
     },
-    onSuccess: async ({ accessToken, refreshToken, onboardingCompleted }) => {
+    onSuccess: async ({ accessToken, refreshToken }) => {
       if (accessToken && refreshToken) {
-        await startSession(accessToken, refreshToken, !!onboardingCompleted);
+        await startSession(accessToken, refreshToken);
       }
     },
   });
