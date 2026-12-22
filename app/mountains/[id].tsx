@@ -6,15 +6,20 @@ import { RestaurantTab } from "@/features/mountains-detail/components/restaurant
 import { ReviewTab } from "@/features/mountains-detail/components/review-tab";
 import { TransportTab } from "@/features/mountains-detail/components/transport-tab";
 import { WeatherAccordion } from "@/features/mountains-detail/components/weather-accordion";
+import {
+  CURATION_EVENTS,
+  parseCurationSource,
+} from "@/features/home/curation-analytics";
 import { MountainBookmarkButton } from "@/features/mountains/components/mountain-bookmark-button";
 import { DIFFICULTY_LABEL } from "@/features/mountains/components/mountain-card";
 import { COURSE_BADGE } from "@/features/mountains/constants/course-badge";
 import { useMountainDetail } from "@/features/mountains/hooks/use-mountain-detail";
 import { LoadingSpinner } from "@/components/loading-spinner";
+import { logAnalyticsEvent } from "@/utils/analytics";
 import { Image } from "expo-image";
 import { LinearGradient } from "expo-linear-gradient";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Dimensions,
   FlatList,
@@ -98,11 +103,32 @@ function ImageCarousel({
 }
 
 export default function MountainDetailScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, source: sourceParam } = useLocalSearchParams<{
+    id: string;
+    source?: string;
+  }>();
   const { data, isPending, isError } = useMountainDetail(Number(id));
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const [activeTab, setActiveTab] = useState<TabKey>("코스");
+
+  // 홈 큐레이션(설산·해돋이)에서 들어온 경우 산 정보가 실제로 표시된 시점에
+  // 명소 확인 이벤트를 1회 보낸다. 재조회·리렌더로는 다시 보내지 않고,
+  // 닫았다 다시 열면 화면이 새로 마운트되어 정상적으로 다시 수집된다.
+  const curationSource = parseCurationSource(sourceParam);
+  const loadedMountainId = data?.mountain?.mountainId;
+  const loadedMountainName = data?.mountain?.name;
+  const loggedMountainViewIdRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (curationSource == null || isError || loadedMountainId == null) return;
+    if (loggedMountainViewIdRef.current === loadedMountainId) return;
+    loggedMountainViewIdRef.current = loadedMountainId;
+    logAnalyticsEvent(CURATION_EVENTS[curationSource].mountainView, {
+      source: curationSource,
+      mountain_id: loadedMountainId,
+      mountain_name: loadedMountainName,
+    });
+  }, [curationSource, isError, loadedMountainId, loadedMountainName]);
 
   if (isPending) return <LoadingSpinner fullScreen />;
   if (isError) return null;

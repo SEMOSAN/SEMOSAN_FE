@@ -27,6 +27,7 @@ import {
 import NoRecordBottomSheet from "@/components/no-record-bottom-sheet";
 import { ThemeBottomSheet } from "@/features/home/components/theme-bottom-sheet";
 import { ThemeChip } from "@/features/home/components/theme-chip";
+import { CURATION_SOURCE_BY_THEME } from "@/features/home/curation-analytics";
 import { isMountainTheme, MountainTheme } from "@/features/home/constants/theme-config";
 import { useMyMountains } from "@/features/home/hooks/use-my-mountains";
 import { useMountainDetail } from "@/features/mountains/hooks/use-mountain-detail";
@@ -237,7 +238,13 @@ export const MapHomeView = forwardRef<MapHomeViewRef, MapHomeViewProps>(
         longitude: mountain.longitude,
         zoom: FOCUS_ZOOM,
       });
-      router.push(`/mountains/${mountain.id}`);
+      // 큐레이션 유입 경로를 산 상세 → 코스 → 트래킹 시작까지 넘긴다 (GA4 퍼널)
+      const source = activeTheme ? CURATION_SOURCE_BY_THEME[activeTheme] : null;
+      router.push(
+        source
+          ? `/mountains/${mountain.id}?source=${source}`
+          : `/mountains/${mountain.id}`,
+      );
     };
 
     useImperativeHandle(ref, () => ({
