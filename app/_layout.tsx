@@ -93,20 +93,6 @@ function RootLayout(): React.JSX.Element | null {
           <Stack>
             <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
             <Stack.Screen name="login" options={{ headerShown: false }} />
-            <Stack.Screen name="onboarding" options={{ headerShown: false }} />
-            <Stack.Screen
-              name="onboarding/hiking"
-              options={{ headerShown: false }}
-            />
-            <Stack.Screen
-              name="onboarding/exercise"
-              options={{ headerShown: false }}
-            />
-
-            <Stack.Screen
-              name="onboarding/exercise-detail"
-              options={{ headerShown: false }}
-            />
             <Stack.Screen name="record/[id]" options={{ headerShown: false }} />
             <Stack.Screen
               name="mountains/search"
@@ -176,9 +162,6 @@ function RootLayout(): React.JSX.Element | null {
           </Stack>
           {__DEV__ && <ReactQueryDevTools />}
           {authStatus === "unauthenticated" && <Redirect href="/login" />}
-          {authStatus === "needsOnboarding" && (
-            <Redirect href="/onboarding" />
-          )}
           <Toast />
           <AppUpdateGate />
           <StatusBar style="dark" />

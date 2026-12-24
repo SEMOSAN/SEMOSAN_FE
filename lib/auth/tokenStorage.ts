@@ -16,7 +16,7 @@ const ACCESS_TOKEN_KEY = "accessToken";
 const REFRESH_TOKEN_KEY = "refreshToken";
 /** 사용자가 명시적으로 로그아웃/탈퇴했음을 기록. 개발용 샘플 토큰 재주입을 막는다. */
 const SIGNED_OUT_KEY = "auth.signedOut";
-/** 로그인은 됐지만 온보딩(회원가입 마지막 단계)이 아직 안 끝났음을 기록 */
+/** 온보딩 삭제 전 버전이 남긴 플래그. 더 이상 읽지 않고 로그인/로그아웃 시 정리만 한다. */
 const ONBOARDING_PENDING_KEY = "auth.onboardingPending";
 
 const SAMPLE_ACCESS_TOKEN = process.env.EXPO_PUBLIC_SAMPLE_ACCESS_TOKEN;
@@ -88,34 +88,9 @@ export const tokenStorage = {
       this.setRefreshToken(refreshToken),
     ]);
     try {
-      await AsyncStorage.removeItem(SIGNED_OUT_KEY);
+      await AsyncStorage.multiRemove([SIGNED_OUT_KEY, ONBOARDING_PENDING_KEY]);
     } catch (error) {
       reportFailure("clearSignedOutFlag", error);
-    }
-  },
-
-  /** 온보딩이 아직 안 끝난 상태로 표시(true) / 완료 처리(false). 저장 성공 여부를 반환한다. */
-  async setOnboardingPending(pending: boolean): Promise<boolean> {
-    try {
-      if (pending) {
-        await AsyncStorage.setItem(ONBOARDING_PENDING_KEY, "true");
-      } else {
-        await AsyncStorage.removeItem(ONBOARDING_PENDING_KEY);
-      }
-      return true;
-    } catch (error) {
-      reportFailure("setOnboardingPending", error);
-      return false;
-    }
-  },
-
-  /** 저장소 읽기 실패는 완료(false)와 구분해야 하므로 null 을 반환한다. */
-  async isOnboardingPending(): Promise<boolean | null> {
-    try {
-      return (await AsyncStorage.getItem(ONBOARDING_PENDING_KEY)) === "true";
-    } catch (error) {
-      reportFailure("isOnboardingPending", error);
-      return null;
     }
   },
 

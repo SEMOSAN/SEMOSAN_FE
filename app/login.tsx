@@ -67,7 +67,7 @@ export default function LoginScreen(): React.JSX.Element {
         name,
         deviceType: Platform.OS.toUpperCase() as "IOS" | "ANDROID",
       });
-      router.replace(result.onboardingCompleted ? "/(tabs)" : "/onboarding");
+      router.replace("/(tabs)");
     } catch (e: unknown) {
       if (
         e instanceof Error &&
@@ -91,7 +91,7 @@ export default function LoginScreen(): React.JSX.Element {
     }
     try {
       const result = await kakaoLoginAsync();
-      router.replace(result.onboardingCompleted ? "/(tabs)" : "/onboarding");
+      router.replace("/(tabs)");
     } catch (e: unknown) {
       console.error("Kakao login error:", e);
       Sentry.captureException(new Error("KakaoLoginFailed"));
@@ -106,9 +106,7 @@ export default function LoginScreen(): React.JSX.Element {
       const testUserId = !isNaN(parsed) ? parsed : 1;
       testLoginAsync({ testUserId })
         .then((result) => {
-          router.replace(
-            result.onboardingCompleted ? "/(tabs)" : "/onboarding",
-          );
+          router.replace("/(tabs)");
         })
         .catch((e: unknown) => {
           console.error("Test login error:", e);
@@ -120,9 +118,7 @@ export default function LoginScreen(): React.JSX.Element {
     if (Platform.OS === "android") {
       testLoginAsync({ testUserId: 1 })
         .then((result) => {
-          router.replace(
-            result.onboardingCompleted ? "/(tabs)" : "/onboarding",
-          );
+          router.replace("/(tabs)");
         })
         .catch((e: unknown) => {
           console.error("Test login error:", e);
@@ -142,9 +138,7 @@ export default function LoginScreen(): React.JSX.Element {
             const testUserId = !isNaN(parsed) ? parsed : 1;
             try {
               const result = await testLoginAsync({ testUserId });
-              router.replace(
-                result.onboardingCompleted ? "/(tabs)" : "/onboarding",
-              );
+              router.replace("/(tabs)");
             } catch (e: unknown) {
               console.error("Test login error:", e);
             }

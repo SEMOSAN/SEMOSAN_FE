@@ -13,7 +13,7 @@ async function getMountainRecommendations(
     path: ENDPOINTS.MOUNTAINS_RECOMMENDATIONS,
     params: { lat, lng },
   });
-  return res.data;
+  return res.data ?? [];
 }
 
 export function useMountainRecommendations(

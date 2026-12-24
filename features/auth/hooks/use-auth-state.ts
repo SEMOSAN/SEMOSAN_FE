@@ -27,16 +27,7 @@ export function useAuthState(): { status: AuthStatus } {
           { path: ENDPOINTS.USERS_PROFILE },
           { ignoreErrorToast: true },
         );
-        const onboardingPending = await tokenStorage.isOnboardingPending();
-        if (onboardingPending === null) {
-          authState.setUnauthenticated();
-          return;
-        }
-        if (onboardingPending) {
-          authState.setNeedsOnboarding();
-        } else {
-          authState.setAuthenticated();
-        }
+        authState.setAuthenticated();
       } catch {
         authState.setUnauthenticated();
       }
