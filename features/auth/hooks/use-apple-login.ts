@@ -1,3 +1,4 @@
+import { logSignUpIfNewUser } from "@/features/auth/sign-up-analytics";
 import { api } from "@/lib/api";
 import { startSession } from "@/lib/auth/session";
 import {
@@ -18,7 +19,10 @@ async function appleLogin(body: AppleLoginBody): Promise<OAuthLoginResponse> {
 export function useAppleLogin() {
   return useMutation({
     mutationFn: appleLogin,
-    onSuccess: async ({ accessToken, refreshToken }) => {
+    onSuccess: async (data) => {
+      logSignUpIfNewUser(data, "apple");
+
+      const { accessToken, refreshToken } = data;
       if (accessToken && refreshToken) {
         await startSession(accessToken, refreshToken);
       }

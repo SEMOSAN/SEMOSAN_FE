@@ -2,6 +2,7 @@ import { CaretLeftIcon } from "@/components/icons/caret-left-icon";
 import { RouteIcon } from "@/components/icons/route-icon";
 import { CourseDetailInfo } from "@/features/mountains-detail/components/course-detail-info";
 import { LoadingSpinner } from "@/components/loading-spinner";
+import { parseCurationSource } from "@/features/home/curation-analytics";
 import { useCourseDetail } from "@/features/tracking/hooks/use-course-detail";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import {
@@ -13,7 +14,13 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 export default function CourseDetailScreen() {
-  const { id, mountainId } = useLocalSearchParams<{ id: string; mountainId?: string }>();
+  const { id, mountainId, source } = useLocalSearchParams<{
+    id: string;
+    mountainId?: string;
+    source?: string;
+  }>();
+  // 홈 큐레이션 유입이면 트래킹 시작 이벤트까지 넘긴다. 검증된 값만 전달
+  const curationSource = parseCurationSource(source);
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const courseId = Number(id);
@@ -100,6 +107,7 @@ export default function CourseDetailScreen() {
                 params: {
                   courseId: String(id),
                   ...(mountainId ? { mountainId: String(mountainId) } : {}),
+                  ...(curationSource ? { source: curationSource } : {}),
                 },
               })
             }

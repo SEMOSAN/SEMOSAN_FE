@@ -1,15 +1,24 @@
 import { ArrowsHorizontalIcon } from "@/components/icons/arrows-horizontal-icon";
+import {
+  CURATION_EVENTS,
+  CurationSource,
+  parseCurationSource,
+} from "@/features/home/curation-analytics";
 import { CourseBadge } from "@/features/mountains/components/course-badge";
 import { useMountainDetail } from "@/features/mountains/hooks/use-mountain-detail";
 import { formatDuration } from "@/modules/format-duration";
 import { MountainDetailCourseInfo } from "@/types/api.generated";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { LoadingSpinner } from "@/components/loading-spinner";
+import { logAnalyticsEvent } from "@/utils/analytics";
 import { Pressable, Text, View } from "react-native";
 
 type CourseCardProps = {
   courseId?: number;
   mountainId?: number;
+  mountainName?: string;
+  /** 홈 큐레이션에서 들어온 경우의 유입 경로. 일반 경로면 null */
+  curationSource: CurationSource | null;
   name?: string;
   difficulty?: MountainDetailCourseInfo["difficulty"];
   distance?: number;
@@ -21,6 +30,8 @@ type CourseCardProps = {
 function CourseCard({
   courseId,
   mountainId,
+  mountainName,
+  curationSource,
   name,
   difficulty,
   distance,
@@ -30,13 +41,31 @@ function CourseCard({
 }: CourseCardProps) {
   const router = useRouter();
 
+  const handlePress = () => {
+    if (curationSource != null) {
+      logAnalyticsEvent(CURATION_EVENTS[curationSource].courseClick, {
+        source: curationSource,
+        mountain_id: mountainId,
+        mountain_name: mountainName,
+        course_id: courseId,
+      });
+    }
+    // 큐레이션 유입은 코스 상세 → 트래킹 시작까지 계속 넘긴다
+    router.push({
+      pathname: "/mountains/courses/[id]",
+      params: {
+        id: String(courseId),
+        mountainId: String(mountainId),
+        ...(curationSource != null ? { source: curationSource } : {}),
+      },
+    });
+  };
+
   return (
     <Pressable
       className={`border-b border-line-subtle pb-[18px]`}
       // TODO : 코스 이미지 생성되면 이미지연동 필요
-      onPress={() =>
-        router.push(`/mountains/courses/${courseId}?mountainId=${mountainId}`)
-      }
+      onPress={handlePress}
     >
       {/* TODO : 리스트에도 코스컴포넌트 띄워주기에 메모리를 너무 잡아먹으므로 일단 보류 */}
       {/* <Image
@@ -83,8 +112,9 @@ function CourseCard({
 }
 
 export function CourseTab() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, source } = useLocalSearchParams<{ id: string; source?: string }>();
   const { data, isPending, isError } = useMountainDetail(Number(id));
+  const curationSource = parseCurationSource(source);
 
   if (isPending) return <LoadingSpinner fullScreen />;
   if (isError) return null;
@@ -97,6 +127,8 @@ export function CourseTab() {
           key={course.courseId}
           courseId={course.courseId}
           mountainId={Number(id)}
+          mountainName={data.mountain?.name}
+          curationSource={curationSource}
           name={course.name}
           difficulty={course.difficulty}
           distance={course.distance}

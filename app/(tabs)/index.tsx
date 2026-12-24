@@ -10,6 +10,7 @@ import {
   FEED_SLIDE_UP_DISTANCE,
   HOME_TAB_TRANSITION_DURATION,
 } from "@/features/home/constants";
+import { logAnalyticsEvent } from "@/utils/analytics";
 import { useFocusEffect } from "@react-navigation/native";
 import { useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -90,6 +91,13 @@ export default function HomeScreen() {
   function handleCloseSelected(): void {
     setCloseSelectedToken((prev) => prev + 1);
   }
+
+  // 홈 탭 진입 로깅 — 포커스될 때만 보내 리렌더로는 중복되지 않는다 (GA4 퍼널 시작점)
+  useFocusEffect(
+    useCallback(() => {
+      logAnalyticsEvent("home_tab_view");
+    }, []),
+  );
 
   // 다른 화면에서 세모피드로 바로 이동해야 할 때 (예: 클라이브 둘러보기)
   useFocusEffect(

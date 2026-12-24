@@ -2,6 +2,15 @@ import { LocationIcon } from "@/components/icons/location-icon";
 import { PinMarkerIcon } from "@/components/icons/pin-marker-icon";
 import { colors } from "@/constants/colors";
 import { isLiveActivityEnabled } from "@/constants/platform";
+import {
+  clearTrackingCuration,
+  curationParams,
+  getTrackingCuration,
+  parseCurationSource,
+  saveTrackingCuration,
+  type CurationSource,
+  type TrackingCuration,
+} from "@/features/home/curation-analytics";
 import { useProfile } from "@/features/mypage/hooks/use-profile";
 import { CountdownOverlay } from "@/features/tracking/components/countdown-overlay";
 import {
@@ -187,15 +196,18 @@ export default function TrackingScreen() {
     setParams: (params: {
       courseId?: string;
       mountainId?: string;
+      source?: string;
     }) => void;
   }>();
   const insets = useSafeAreaInsets();
   const {
     courseId: courseIdParameter,
     mountainId: mountainIdParameter,
+    source: sourceParameter,
   } = useLocalSearchParams<{
     courseId?: string;
     mountainId?: string;
+    source?: string;
   }>();
   const [selectedCourseId, setSelectedCourseId] = useState<string | null>(
     courseIdParameter ?? null,
@@ -212,6 +224,18 @@ export default function TrackingScreen() {
   );
   // 코스 상세에서 파라미터를 달고 들어온 진입인지 — 탭 버튼 진입과 구분한다
   const enteredWithParamsRef = useRef(false);
+  // 홈 큐레이션(설산·해돋이)에서 고른 산. 아직 시작 전이라 세션에 묶이지 않은 상태.
+  // 코스 상세에서 넘어올 때마다 새로 정하고(일반 경로면 null), 탭 버튼 진입이나
+  // 트래킹 시작 시 비운다 — 이전 탐색의 source가 다른 산행에 붙지 않게 한다.
+  const pendingCurationRef = useRef<{
+    source: CurationSource;
+    mountainId: number;
+  } | null>(null);
+  // 진행 중인 세션에 확정된 큐레이션 유입. 완료 이벤트는 이 값만 쓴다.
+  // 세션 복원 시 저장소 조회가 끝나기 전에 종료해도 유입이 빠지지 않도록 Promise로 둔다
+  const sessionCurationRef = useRef<Promise<TrackingCuration | null> | null>(
+    null,
+  );
   // 포커스 콜백에서 최신 값을 보기 위한 미러 (sessionIdRef와 같은 방식)
   const isTrackingRef = useRef(false);
   isTrackingRef.current = isTracking;
@@ -330,11 +354,21 @@ export default function TrackingScreen() {
       }
       const parsedMountainId = parsePositiveIntId(mountainIdParameter);
       if (parsedMountainId != null) setSelectedMountainId(parsedMountainId);
+      // 진행 중인 세션의 유입 정보는 건드리지 않고, 다음 시작 후보만 바꾼다
+      const parsedSource = parseCurationSource(sourceParameter);
+      pendingCurationRef.current =
+        parsedSource != null && parsedMountainId != null
+          ? { source: parsedSource, mountainId: parsedMountainId }
+          : null;
     }
     // 전역 router.setParams는 "현재 포커스된" 라우트를 건드리므로, 탭 전환
     // 타이밍에 엉뚱한 화면에 적용될 수 있다. 이 화면의 navigation을 쓴다.
-    navigation.setParams({ courseId: undefined, mountainId: undefined });
-  }, [courseIdParameter, mountainIdParameter, navigation]);
+    navigation.setParams({
+      courseId: undefined,
+      mountainId: undefined,
+      source: undefined,
+    });
+  }, [courseIdParameter, mountainIdParameter, sourceParameter, navigation]);
 
   // 탭 버튼으로 들어오면 늘 기본 화면에서 시작한다. 코스 상세에서 넘어온
   // 진입은 위 effect가 표시해 두므로 그때는 고른 코스를 유지하고,
@@ -349,6 +383,7 @@ export default function TrackingScreen() {
       setSelectedCourseId(null);
       setSelectedMountainId(null);
       setIsFreeSelected(false);
+      pendingCurationRef.current = null;
     }, []),
   );
 
@@ -639,6 +674,10 @@ export default function TrackingScreen() {
     if (status === "IN_PROGRESS" || status === "PAUSED") {
       setSessionId(activeSession.sessionId);
       setRestoredMountainName(activeSession.mountainName ?? null);
+      // 강제 종료 후 재진입 시 시작 때 확정한 큐레이션 유입 복원 — 완료 이벤트용
+      sessionCurationRef.current = getTrackingCuration(activeSession.sessionId);
+      // 복원된 산행을 마친 뒤 이전 후보가 다음 산행에 붙지 않게 한다
+      pendingCurationRef.current = null;
       setIsTracking(true);
       setIsPaused(status === "PAUSED");
       // 코스 정보 복원
@@ -1188,12 +1227,27 @@ export default function TrackingScreen() {
             if (!isMountedRef.current) return;
             if (data.sessionId != null) {
               const sid = data.sessionId;
+              // 큐레이션에서 고른 산으로 시작한 경우에만 이 세션에 유입을 묶는다.
+              // 드롭다운으로 다른 산을 골랐으면 큐레이션 산행이 아니다
+              const pending = pendingCurationRef.current;
+              pendingCurationRef.current = null;
+              const curation: TrackingCuration | null =
+                pending != null && pending.mountainId === mountainId
+                  ? {
+                      source: pending.source,
+                      mountainId,
+                      courseId: isFreeMode ? null : selectedCourseId_num,
+                    }
+                  : null;
+              sessionCurationRef.current = Promise.resolve(curation);
+              if (curation) void saveTrackingCuration(sid, curation);
               // sessionId가 없으면 소켓·위치 추적이 시작되지 않아 실질적으로
               // 기록이 시작된 것이 아니므로, 확정된 뒤에 기록한다
               logAnalyticsEvent("tracking_started", {
                 tracking_type: isFreeMode ? "free" : "course",
                 mountain_name: sessionMountainName,
                 course_name: isFreeMode ? "" : selectedCourse.name,
+                ...curationParams(curation),
               });
               setSessionId(sid);
               sessionIdRef.current = sid;
@@ -1615,12 +1669,20 @@ export default function TrackingScreen() {
       distance_km: Number((trackedMeters / 1000).toFixed(2)),
       duration_min: Math.round(elapsedSecondsRef.current / 60),
     };
+    // 시작 때 이 세션에 확정한 유입 — 이후 다른 큐레이션을 탐색해도 바뀌지 않는다
+    const sessionCuration = sessionCurationRef.current;
 
     completeSession(
       { sessionId },
       {
-        onSuccess: () => {
-          logAnalyticsEvent("tracking_finished", finishedParams);
+        onSuccess: async () => {
+          const curation = await sessionCuration;
+          logAnalyticsEvent("tracking_finished", {
+            ...finishedParams,
+            ...curationParams(curation),
+          });
+          // 실패하면 세션이 복원될 수 있으므로 성공했을 때만 저장값을 지운다
+          void clearTrackingCuration(sessionId);
         },
         onError: (err) => {
           console.warn("[Tracking] 세션 종료 실패:", err);
@@ -1642,6 +1704,7 @@ export default function TrackingScreen() {
     if (tooShortToRecord) {
       if (sessionId != null) {
         abandonSession(sessionId, {
+          onSuccess: () => void clearTrackingCuration(sessionId),
           onError: (err) => {
             console.warn("[Tracking] 세션 폐기 실패:", err);
             Sentry.captureException(new Error("TrackingSessionAbandonFailed"));
@@ -1674,8 +1737,13 @@ export default function TrackingScreen() {
     setShowSummitSheet(false);
     setHasSummited(false);
     // 세션이 끝났으니 로컬에 캐시한 인증 사진도 치운다
-    if (sessionIdRef.current != null)
+    if (sessionIdRef.current != null) {
       clearLocalTrackingPhotos(sessionIdRef.current);
+    }
+    // 완료·폐기 후 다음 산행으로 유입 정보가 새지 않게 한다.
+    // 저장된 값은 서버가 종료를 확정한 뒤(complete/abandon 성공)에 지운다
+    sessionCurationRef.current = null;
+    pendingCurationRef.current = null;
     setSessionId(null);
     setRestoredMountainName(null);
     setPhotoWindow(null);
